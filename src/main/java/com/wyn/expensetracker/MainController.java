@@ -428,7 +428,7 @@ public class MainController {
         String text = switch (current.name) {
             case "dashboard" -> dashboardController.getSummaryText();
             case "expenses" -> table("Date\tDescription\tCategory\tAmount", expensesController.getTableItems(),
-                e -> String.join("\t", e.getDate().toString(), Objects.toString(e.getDescription(), ""), e.getCategory(),
+                e -> String.join("\t", e.getDate().toString(), expensesController.shownName(e), e.getCategory(),
                     UIUtils.fmt(e.getAmount(), symbol)));
             case "recurring" -> table("Description\tCategory\tAmount\tRepeats\tStarts\tEnds", state.getRecurringList(),
                 r -> String.join("\t", Objects.toString(r.getDescription(), ""), r.getCategory(),

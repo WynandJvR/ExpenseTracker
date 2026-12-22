@@ -194,6 +194,43 @@ final class TransactionActions {
         return r.ok() ? r.moved(matches.size()) : r;
     }
 
+    /**
+     * Shows {@code name} instead of the bank's text for everything with this shop or person, now and
+     * in future imports. A blank name brings the bank's text back.
+     */
+    Result rename(Expense item, String name) {
+        String key = PayeeNames.key(item.getDescription());
+        if (key.isEmpty()) return Result.failed("The bank's description doesn't say who this was, so it can't be renamed everywhere.");
+        String wanted = name == null ? "" : name.trim(), was = state.getPayeeNames().all().getOrDefault(key, "");
+        if (wanted.length() > PayeeNames.MAX_LENGTH) return Result.failed("Use a name of up to " + PayeeNames.MAX_LENGTH + " characters.");
+        if (wanted.equals(was)) return Result.unchanged();
+        return run(List.of(new Command() {
+            @Override public void execute() {
+                try {
+                    saveName(key, wanted);
+                } catch (IOException e) {
+                    throw new IllegalArgumentException("Couldn't save: " + e.getMessage());
+                }
+            }
+            @Override public void undo() {
+                try {
+                    saveName(key, was);
+                } catch (IOException e) {
+                    System.err.println("Failed to save names: " + e.getMessage());
+                }
+            }
+        }), Set.of());
+    }
+
+    /** Saved before it's used, so a failed save changes nothing. */
+    private void saveName(String key, String name) throws IOException {
+        PayeeNames changed = new PayeeNames();
+        changed.loadFrom(state.getPayeeNames().all());
+        changed.set(key, name);
+        state.getStorage().savePayeeNames(changed.all());
+        state.getPayeeNames().set(key, name);
+    }
+
     // ------------------------------------------------------------ suggestions
 
     /**
@@ -231,8 +268,10 @@ final class TransactionActions {
     }
 
     /** The keyword a rule would be learned from, or null for generic descriptions. */
-    static String learnableKeyword(Expense e) {
-        String keyword = CategorizationRules.keywordFor(e.getDescription());
+    static String learnableKeyword(Expense e) { return learnableKeyword(e.getDescription()); }
+
+    static String learnableKeyword(String description) {
+        String keyword = CategorizationRules.keywordFor(description);
         return keyword == null || UNLEARNABLE.contains(keyword.toLowerCase(Locale.ROOT)) ? null : keyword;
     }
 

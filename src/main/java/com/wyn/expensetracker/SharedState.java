@@ -36,6 +36,7 @@ public class SharedState {
     private final ObservableList<Debt> debts = FXCollections.observableArrayList();
     private final ObservableList<DebtPayment> debtPayments = FXCollections.observableArrayList();
     private final Set<String> dismissedAnomalyKeys = new HashSet<>();
+    private final PayeeNames payeeNames = new PayeeNames();
     private final FilteredList<Expense> filteredData;
 
     // Settings
@@ -117,6 +118,24 @@ public class SharedState {
     public ObservableList<DebtPayment> getDebtPayments() { return debtPayments; }
     public CurrencyManager getCurrencyManager() { return currencyManager; }
     public Set<String> getDismissedAnomalyKeys() { return dismissedAnomalyKeys; }
+    PayeeNames getPayeeNames() { return payeeNames; }
+
+    /** Who a transaction was with: the user's name for them, else the bank's description ("" if there is none). */
+    String shownName(Expense e) {
+        String name = payeeNames.nameFor(e.getDescription());
+        return name != null ? name : e.getDescription() == null ? "" : e.getDescription();
+    }
+
+    /** As {@link #shownName}, or the category when there's no description at all. */
+    String title(Expense e) {
+        String name = shownName(e);
+        return name.isBlank() ? e.getCategory() : name;
+    }
+
+    String title(Subscription s) {
+        String name = payeeNames.nameFor(s.latest().getDescription());
+        return name != null ? name : s.name();
+    }
     public FilteredList<Expense> getFilteredData() { return filteredData; }
 
     // --- Settings ---
@@ -204,6 +223,7 @@ public class SharedState {
         savingsGoals.clear();
         goalContributions.clear();
         dismissedAnomalyKeys.clear();
+        payeeNames.loadFrom(Map.of());
         debts.clear();
         debtPayments.clear();
 
@@ -215,6 +235,7 @@ public class SharedState {
             savingsGoals.setAll(storage.loadGoals());
             goalContributions.setAll(storage.loadGoalContributions());
         });
+        load("shop names", () -> payeeNames.loadFrom(storage.loadPayeeNames()));
         load("dismissed notes", () -> dismissedAnomalyKeys.addAll(storage.loadDismissedAnomalies()));
         load("exchange rates", () -> {
             currencyManager.setBaseCurrency(storage.loadBaseCurrency());

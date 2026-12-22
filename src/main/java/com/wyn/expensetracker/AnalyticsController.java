@@ -241,8 +241,8 @@ public class AnalyticsController {
                             .filter(e -> isOther ? !topCategories.contains(e.getCategory())
                                                  : e.getCategory().equals(category))
                             .collect(Collectors.toList());
-                        DrillDownDialog.show(state.getStage(), isOther ? "Other Categories" : "Category: " + category,
-                            filtered, state.getCurrencySymbol(), state.getCurrencyManager());
+                        DrillDownDialog.show(state, isOther ? "Other Categories" : "Category: " + category,
+                            filtered);
                     });
                 }
             });
@@ -376,9 +376,9 @@ public class AnalyticsController {
                                     .filter(e -> isOther ? !shownSet.contains(e.getCategory())
                                                          : e.getCategory().equals(category))
                                     .collect(Collectors.toList());
-                                DrillDownDialog.show(state.getStage(),
+                                DrillDownDialog.show(state,
                                     (isOther ? "Other categories" : category) + " (" + barLabel + ")",
-                                    filtered, state.getCurrencySymbol(), state.getCurrencyManager());
+                                    filtered);
                             });
                         }
                     }
@@ -871,7 +871,7 @@ public class AnalyticsController {
                         + " (" + String.format("%.1f%%", recurPct) + ")");
                     newNode.setOnMouseClicked(event -> {
                         List<Expense> filtered = new ArrayList<>(recurringItems);
-                        DrillDownDialog.show(state.getStage(), "Recurring Expenses", filtered, state.getCurrencySymbol(), state.getCurrencyManager());
+                        DrillDownDialog.show(state, "Recurring Expenses", filtered);
                     });
                 }
             });
@@ -886,7 +886,7 @@ public class AnalyticsController {
                         + " (" + String.format("%.1f%%", onePct) + ")");
                     newNode.setOnMouseClicked(event -> {
                         List<Expense> filtered = new ArrayList<>(oneTimeItems);
-                        DrillDownDialog.show(state.getStage(), "One-Time Expenses", filtered, state.getCurrencySymbol(), state.getCurrencyManager());
+                        DrillDownDialog.show(state, "One-Time Expenses", filtered);
                     });
                 }
             });

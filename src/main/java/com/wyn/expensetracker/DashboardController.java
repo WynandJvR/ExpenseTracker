@@ -295,7 +295,7 @@ public class DashboardController {
         if (checkup.waiting() == 0) return;
         List<Checkup.Item> stillCharging = checkup.with(Checkup.Status.STILL_CHARGING), review = checkup.with(Checkup.Status.REVIEW);
         List<String> parts = new ArrayList<>();
-        if (!stillCharging.isEmpty()) parts.add(stillCharging.get(0).payment().name() + " is still charging you");
+        if (!stillCharging.isEmpty()) parts.add(state.title(stillCharging.get(0).payment()) + " is still charging you");
         if (!review.isEmpty()) {
             parts.add(review.size() + " repeating payment" + (review.size() == 1 ? "" : "s") + " costing "
                 + fmt(review.stream().mapToDouble(i -> i.payment().perYear()).sum()) + " a year");
@@ -460,8 +460,7 @@ public class DashboardController {
         upcomingBox.getChildren().clear();
         for (Expense bill : bills.subList(0, Math.min(MAX_UPCOMING, bills.size()))) {
             long days = ChronoUnit.DAYS.between(today, bill.getDate());
-            String name = bill.getDescription() == null || bill.getDescription().isEmpty() ? bill.getCategory() : bill.getDescription();
-            VBox text = new VBox(1, Ui.label(name, "list-row-text"),
+            VBox text = new VBox(1, Ui.label(state.title(bill), "list-row-text"),
                 Ui.label(days == 1 ? "tomorrow" : "in " + days + " days", "faint-text"));
             HBox.setHgrow(text, Priority.ALWAYS);
             Label amount = Ui.label(CurrencyManager.fmt(bill.getAmount(),

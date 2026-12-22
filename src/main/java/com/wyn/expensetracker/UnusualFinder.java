@@ -21,7 +21,7 @@ final class UnusualFinder {
 
     /** Categories that hold all sorts of things, so they have no usual amount. */
     private static final Set<String> MIXED = Set.of(TransactionClassifier.UNCATEGORIZED, TransactionClassifier.PAYMENTS, TransactionClassifier.DEBIT_ORDERS);
-    private static final java.util.regex.Pattern NAMELESS = java.util.regex.Pattern.compile("(?i)(card|pos) purchase|card payment");
+    static final java.util.regex.Pattern NAMELESS = java.util.regex.Pattern.compile("(?i)(card|pos) purchase|card payment");
     /** At the start of the first statement every debit order looks new. */
     private static final int SETTLING_IN_DAYS = 62;
     /** Times the average transaction. */

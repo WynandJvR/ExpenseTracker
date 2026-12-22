@@ -780,32 +780,33 @@ public class FileStorage {
         return budgets;
     }
 
-    public void saveCategorizationRules(Map<String, String> rules) throws IOException {
-        atomicWrite(Path.of(baseDir + File.separator + "categorization_rules.txt"), out -> {
-            for (Map.Entry<String, String> entry : rules.entrySet()) {
-                out.println(escapeCsv(entry.getKey()) + "," + escapeCsv(entry.getValue()));
-            }
-        });
+    public void saveCategorizationRules(Map<String, String> rules) throws IOException { savePairs("categorization_rules.txt", rules); }
+
+    public Map<String, String> loadCategorizationRules() throws IOException { return loadPairs("categorization_rules.txt"); }
+
+    /** What the user calls each shop or person. */
+    void savePayeeNames(Map<String, String> names) throws IOException { savePairs("payee_names.txt", names); }
+
+    Map<String, String> loadPayeeNames() throws IOException { return loadPairs("payee_names.txt"); }
+
+    private void savePairs(String fileName, Map<String, String> pairs) throws IOException {
+        atomicWrite(Path.of(baseDir, fileName), out ->
+            pairs.forEach((key, value) -> out.println(escapeCsv(key) + "," + escapeCsv(value))));
     }
 
-    public Map<String, String> loadCategorizationRules() throws IOException {
-        Map<String, String> rules = new LinkedHashMap<>();
-        File file = new File(baseDir + File.separator + "categorization_rules.txt");
-        if (!file.exists()) {
-            return rules;
-        }
+    private Map<String, String> loadPairs(String fileName) throws IOException {
+        Map<String, String> pairs = new LinkedHashMap<>();
+        File file = new File(baseDir, fileName);
+        if (!file.exists()) return pairs;
         try (BufferedReader reader = openReader(file)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (!line.trim().isEmpty()) {
-                    String[] parts = splitCsv(line);
-                    if (parts.length == 2) {
-                        rules.put(parts[0], parts[1]);
-                    }
-                }
+                if (line.isBlank()) continue;
+                String[] parts = splitCsv(line);
+                if (parts.length == 2) pairs.put(parts[0], parts[1]);
             }
         }
-        return rules;
+        return pairs;
     }
 
     public void saveImportLogs(List<ImportLog> logs) throws IOException {

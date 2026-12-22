@@ -873,3 +873,8 @@
 /* While a receipt is being read */
 .busy-overlay { -fx-background-color: rgba(0, 0, 0, 0.45); }
 .busy-box { -fx-background-color: -c-surface; -fx-background-radius: 12; -fx-padding: 32; }
+
+/* Transactions grouped by shop */
+.filter-toggle:selected { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; -fx-border-color: -c-accent; }
+.shop-list .list-cell { -fx-padding: 9 14; -fx-border-color: transparent transparent -c-border transparent; }
+.shop-list .list-cell:empty { -fx-border-color: transparent; -fx-background-color: transparent; }

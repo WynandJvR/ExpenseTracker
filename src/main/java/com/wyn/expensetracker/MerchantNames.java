@@ -101,7 +101,7 @@ final class MerchantNames {
 
     /** Payment companies that put their own name before the shop's: "YOCO *BLUE DOOR" is the shop Blue Door. */
     private static final java.util.regex.Pattern PROCESSOR = java.util.regex.Pattern.compile(
-        "^(yoco|paypal|payfast|paystack|ik|izettle|zettle|sumup|sq|dlocal|dl|epc|snapscan|zapper|peach|ozow) ?\\* ?(?=.*\\p{L}{2})",
+        "^(yoco|paypal|payfast|paystack|ik|izettle|zettle|sumup|sq|dlocal|dlo|dl|epc|snapscan|zapper|peach|ozow) ?\\* ?(?=.*\\p{L}{2})",
         java.util.regex.Pattern.CASE_INSENSITIVE);
 
     static String withoutProcessor(String description) { return PROCESSOR.matcher(description).replaceFirst(""); }

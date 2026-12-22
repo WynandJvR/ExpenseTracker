@@ -1,6 +1,7 @@
 package com.wyn.expensetracker;
 
 import javafx.animation.PauseTransition;
+import javafx.application.Platform;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -46,6 +47,9 @@ public class ExpensesController {
     @FXML private TableColumn<Expense, String> tagsColumn;
     @FXML private TableColumn<Expense, String> receiptColumn;
 
+    @FXML private ToggleButton groupToggle;
+    @FXML private ListView<Shop> shopList;
+
     @FXML private HBox selectionBar;
     @FXML private Label selectionLabel;
     @FXML private Button editButton;
@@ -70,6 +74,7 @@ public class ExpensesController {
         if (initialized) return;
         initialized = true;
         setupTable();
+        setupShops();
         setupSelection();
         setupFilters();
     }
@@ -111,10 +116,15 @@ public class ExpensesController {
                 setText(empty || item == null ? null : item.format(DATE_FORMAT));
             }
         });
+        descriptionColumn.setCellValueFactory(c -> new SimpleStringProperty(state.shownName(c.getValue())));
         descriptionColumn.setCellFactory(col -> new TableCell<>() {
             {
-                // Full text of long descriptions (the column cuts them off).
-                HoverTip.install(this, () -> !isEmpty() && getItem() != null && getItem().length() > 30 ? getItem() : null);
+                // The bank's full text, when the column cuts it off or shows the user's own name for it.
+                HoverTip.install(this, () -> {
+                    Expense e = isEmpty() || getTableRow() == null ? null : getTableRow().getItem();
+                    String bank = e == null ? null : e.getDescription();
+                    return bank != null && (bank.length() > 30 || !bank.equals(getItem())) ? bank : null;
+                });
             }
 
             @Override
@@ -219,6 +229,62 @@ public class ExpensesController {
         expenseTable.getSortOrder().setAll(List.of(column));
     }
 
+    // ======================== GROUPED BY SHOP ========================
+
+    private void setupShops() {
+        shopList.setCellFactory(list -> new ShopCell(state, this::pickCategory, shop -> rename(shop.latest()),
+            shop -> DrillDownDialog.show(state, state.title(shop.latest()), shop.rows())));
+        // Arrow keys and Enter are enough to work through the whole list.
+        shopList.setOnKeyPressed(e -> {
+            Shop shop = shopList.getSelectionModel().getSelectedItem();
+            if (e.getCode() != KeyCode.ENTER || shop == null || shop.editable().isEmpty()) return;
+            pickCategory(shop, shopList);
+            e.consume();
+        });
+        groupToggle.selectedProperty().addListener((obs, was, now) -> {
+            handleClearSelection();
+            Ui.show(shopList, now);
+            Ui.show(expenseTable, !now);
+            filterChanged();
+        });
+    }
+
+    private void pickCategory(Shop shop, Node below) {
+        int index = shopList.getItems().indexOf(shop);
+        pickCategory(below, shop.editable());
+        shopList.getSelectionModel().select(index);
+    }
+
+    /** Refills the grouped list, staying at the same place so the next shop is the next Enter. */
+    private void updateShops() {
+        if (!groupToggle.isSelected()) return;
+        int index = shopList.getSelectionModel().getSelectedIndex();
+        shopList.getItems().setAll(Shop.group(state.getFilteredData()));
+        if (index < 0 || shopList.getItems().isEmpty()) return;
+        shopList.getSelectionModel().select(Math.min(index, shopList.getItems().size() - 1));
+    }
+
+    private void rename(Expense e) {
+        TextField name = new TextField(state.shownName(e));
+        String key = PayeeNames.key(e.getDescription());
+        long same = state.getExpenseList().stream().filter(x -> key.equals(PayeeNames.key(x.getDescription()))).count();
+        new FormDialog(state.getStage(), "Rename", "Save")
+            .note((same == 1 ? "Shown on this transaction" : "Shown on all " + same + " of these transactions")
+                + " and on future ones. Leave it empty to go back to the bank's text.")
+            .add(FormDialog.field("Name", name), Ui.wrapped("Bank's text: " + e.getDescription(), "faint-text"))
+            .onSubmit(() -> {
+                // Saving the bank's own text unchanged isn't a name.
+                String typed = name.getText().trim();
+                TransactionActions.Result r = actions.rename(e, typed.equals(e.getDescription().trim()) ? "" : typed);
+                if (r.ok()) report(r, typed.isEmpty() ? "Showing the bank's text again" : "Renamed to " + typed);
+                return r.error();
+            })
+            .show(name);
+    }
+
+    /** What the Description column says for this transaction. */
+    String shownName(Expense e) { return state.shownName(e); }
+
     // ======================== SELECTION ========================
 
     private void setupSelection() {
@@ -297,6 +363,9 @@ public class ExpensesController {
             menu.getItems().addAll(item("Change category…", this::handleChangeCategory), type,
                 item("Tags…", () -> editTags(rows)));
         }
+        if (only != null && !PayeeNames.key(only.getDescription()).isEmpty()) {
+            menu.getItems().add(item("Rename everywhere…", () -> rename(only)));
+        }
         if (only != null && !occurrences) {
             boolean hasReceipt = TransactionActions.hasOwnReceipt(only);
             Menu receipt = new Menu("Receipt");
@@ -348,6 +417,7 @@ public class ExpensesController {
             TransactionActions.Result r = actions.setCategory(rows, category);
             report(r, "Moved " + count(rows.size()) + " to " + category
                 + (r.alsoMoved() > 0 ? ", and " + r.alsoMoved() + " similar" : r.alsoMoved() == 0 ? ". Future imports will follow" : ""));
+            if (groupToggle.isSelected()) shopList.requestFocus();
         });
     }
 
@@ -496,7 +566,10 @@ public class ExpensesController {
         boolean filtered = !typed.isEmpty() || kind != null || category != null || tag != null || min != null || max != null;
         Ui.show(clearFiltersButton, filtered);
         updateSummary(month);
+        updateShops();
+        // A node can only be in one place, so each list gets its own.
         expenseTable.setPlaceholder(emptyState(filtered, month));
+        shopList.setPlaceholder(emptyState(filtered, month));
     }
 
     private static String chosen(ComboBox<String> combo, String all) {
@@ -509,8 +582,9 @@ public class ExpensesController {
             && (!kind.equals(TransactionType.SPENDING.toString()) || state.countsAsSpend(e));
     }
 
-    private static boolean matches(Expense e, String typed) {
+    private boolean matches(Expense e, String typed) {
         return (e.getDescription() != null && e.getDescription().toLowerCase(Locale.ROOT).contains(typed))
+            || state.shownName(e).toLowerCase(Locale.ROOT).contains(typed)
             || e.getCategory().toLowerCase(Locale.ROOT).contains(typed)
             || String.format(Locale.ROOT, "%.2f", e.getAmount()).contains(typed)
             || e.getDate().toString().contains(typed)
@@ -521,6 +595,10 @@ public class ExpensesController {
         if (state.getExpenseList().isEmpty()) {
             return Ui.emptyState("No transactions yet", "Import a bank statement, or add one by hand.",
                 Ui.button("Add transaction", "accent-button", () -> TransactionDialog.add(state, actions)));
+        }
+        if (TransactionClassifier.UNCATEGORIZED.equals(filterCategoryCombo.getValue()) && noOtherFilters()) {
+            return Ui.emptyState("Everything" + (month == null ? "" : " in " + month.format(MONTH_FORMAT)) + " has a category", null,
+                Ui.button("Show all transactions", "secondary-button", this::handleClearFilters));
         }
         if (filtered) {
             return Ui.emptyState("Nothing matches these filters", month == null ? null : "Try looking in all months.",
@@ -553,6 +631,12 @@ public class ExpensesController {
     @FXML
     private void handleClearFilters() { setFilters(this::resetFilters); }
 
+    /** Nothing is filtered on apart from the category and the month. */
+    private boolean noOtherFilters() {
+        return searchField.getText().isBlank() && chosen(filterKindCombo, KIND_ALL) == null && chosen(filterTagCombo, ALL_TAGS) == null
+            && filterMinAmount.getText().isBlank() && filterMaxAmount.getText().isBlank();
+    }
+
     private void resetFilters() {
         searchField.clear();
         filterKindCombo.setValue(KIND_ALL);
@@ -564,11 +648,17 @@ public class ExpensesController {
 
     // ======================== OPENED FROM OTHER SCREENS ========================
 
-    /** Opens every uncategorised transaction, across all months. */
-    public void showUncategorized() { showCategoryAllTime(TransactionClassifier.UNCATEGORIZED); }
+    /** Opens every uncategorised transaction, across all months, with one line per shop to sort. */
+    public void showUncategorized() {
+        showCategoryAllTime(TransactionClassifier.UNCATEGORIZED);
+        groupToggle.setSelected(true);
+        shopList.getSelectionModel().selectFirst();
+        Platform.runLater(shopList::requestFocus); // once the screen has changed
+    }
 
     /** Opens every transaction in {@code category}, across all months. */
     public void showCategoryAllTime(String category) {
+        groupToggle.setSelected(false);
         setFilters(() -> {
             resetFilters();
             if (!filterCategoryCombo.getItems().contains(category)) filterCategoryCombo.getItems().add(category);
@@ -581,6 +671,7 @@ public class ExpensesController {
 
     /** Opens the selected month's income, spending, etc. */
     public void showTypeThisMonth(TransactionType type) {
+        groupToggle.setSelected(false);
         setFilters(() -> {
             resetFilters();
             filterKindCombo.setValue(type.toString());

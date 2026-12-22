@@ -28,6 +28,7 @@ A desktop app (JavaFX) that turns your bank statements into a clear picture of w
 
 ### Transactions
 - One searchable table; switch between *This month* and *All time*, filter by type (spending, income, refunds, transfers), category, amount or tag
+- Group by shop to categorise everything from one shop at once, and rename a shop once to see that name everywhere
 - Double-click to edit; right-click for refunds, tags, receipts, recurring and own-account actions
 - Select several rows to recategorise, retype, tag or delete them together
 - Undo and redo, including from the message after each change; export to Excel

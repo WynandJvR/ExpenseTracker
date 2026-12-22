@@ -25,9 +25,7 @@
 
     <TableView fx:id="recurringTable" styleClass="table-view" VBox.vgrow="ALWAYS" minHeight="200">
         <columns>
-            <TableColumn text="Description" prefWidth="220">
-                <cellValueFactory><PropertyValueFactory property="description"/></cellValueFactory>
-            </TableColumn>
+            <TableColumn fx:id="recurringNameColumn" text="Description" prefWidth="220"/>
             <TableColumn text="Category" prefWidth="130">
                 <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
             </TableColumn>

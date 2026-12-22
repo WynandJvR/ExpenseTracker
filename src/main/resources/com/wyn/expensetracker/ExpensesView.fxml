@@ -27,13 +27,14 @@
 
     <VBox spacing="8">
         <FlowPane hgap="8" vgap="8" alignment="CENTER_LEFT">
-            <TextField fx:id="searchField" promptText="Search" styleClass="search-field" prefWidth="240"/>
+            <TextField fx:id="searchField" promptText="Search" styleClass="search-field" prefWidth="200"/>
             <HBox styleClass="segmented" minWidth="-Infinity">
                 <ToggleButton fx:id="scopeMonthToggle" text="This month" styleClass="segment,segment-first" selected="true"/>
                 <ToggleButton fx:id="scopeAllToggle" text="All time" styleClass="segment,segment-last"/>
             </HBox>
             <ComboBox fx:id="filterKindCombo" prefWidth="130" minWidth="130"/>
             <ComboBox fx:id="filterCategoryCombo" prefWidth="160" minWidth="160"/>
+            <ToggleButton fx:id="groupToggle" text="Group by shop" styleClass="filter-toggle" minWidth="-Infinity"/>
             <Button fx:id="filterToggleButton" text="More filters" styleClass="ghost-button" minWidth="-Infinity" onAction="#handleToggleFilters"/>
             <Button fx:id="clearFiltersButton" text="Clear" styleClass="ghost-button" minWidth="-Infinity" onAction="#handleClearFilters"/>
         </FlowPane>
@@ -54,7 +55,6 @@
                 <cellValueFactory><PropertyValueFactory property="date"/></cellValueFactory>
             </TableColumn>
             <TableColumn fx:id="descriptionColumn" text="Description" prefWidth="330">
-                <cellValueFactory><PropertyValueFactory property="description"/></cellValueFactory>
             </TableColumn>
             <TableColumn fx:id="expenseCategoryColumn" text="Category" prefWidth="170">
                 <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
@@ -68,6 +68,8 @@
             </TableColumn>
         </columns>
     </TableView>
+    <!-- The same transactions, one line per shop -->
+    <ListView fx:id="shopList" styleClass="shop-list" VBox.vgrow="ALWAYS" minHeight="200" visible="false" managed="false"/>
 
     <!-- What you can do with the selected rows -->
     <HBox fx:id="selectionBar" spacing="8" alignment="CENTER_LEFT" styleClass="selection-bar">

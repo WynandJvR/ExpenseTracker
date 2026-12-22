@@ -151,7 +151,7 @@ public class CashFlowCalendarView extends VBox {
                 shown++;
                 tooltipText.append(inflow ? "+" : "-")
                     .append(UIUtils.fmt(state.toBase(r), state.getCurrencySymbol()))
-                    .append(" ").append(r.getDescription() != null ? r.getDescription() : r.getCategory())
+                    .append(" ").append(state.title(r))
                     .append("\n");
             }
             if (shown > 3) {

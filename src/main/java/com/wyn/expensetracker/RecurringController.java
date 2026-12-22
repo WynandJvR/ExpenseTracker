@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 public class RecurringController {
 
     @FXML private TableView<RecurringExpense> recurringTable;
+    @FXML private TableColumn<RecurringExpense, String> recurringNameColumn;
     @FXML private TableColumn<RecurringExpense, Double> recurringAmountColumn;
     @FXML private TableColumn<RecurringExpense, RecurrenceType> recurringFrequencyColumn;
     @FXML private TableColumn<RecurringExpense, LocalDate> recurringStartColumn;
@@ -52,6 +53,7 @@ public class RecurringController {
         editRecurringButton.disableProperty().bind(nothingSelected);
         deleteRecurringButton.disableProperty().bind(nothingSelected);
 
+        recurringNameColumn.setCellValueFactory(c -> new javafx.beans.property.SimpleStringProperty(state.shownName(c.getValue())));
         recurringAmountColumn.setCellFactory(col -> new TableCell<>() {
             @Override
             protected void updateItem(Double item, boolean empty) {
@@ -113,7 +115,7 @@ public class RecurringController {
         Ui.show(suggestionBox, !found.isEmpty());
         suggestionBox.getChildren().clear();
         if (found.isEmpty()) return;
-        String names = found.stream().map(i -> UIUtils.truncate(i.payment().name(), 28)).distinct().limit(3)
+        String names = found.stream().map(i -> UIUtils.truncate(state.title(i.payment()), 28)).distinct().limit(3)
             .collect(Collectors.joining(", "));
         suggestionBox.getChildren().add(Ui.notice("info",
             found.size() + " repeating payment" + (found.size() == 1 ? "" : "s") + " in your statements "

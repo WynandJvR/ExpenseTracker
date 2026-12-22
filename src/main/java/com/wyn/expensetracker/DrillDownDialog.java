@@ -25,14 +25,11 @@ public class DrillDownDialog {
         return e.isRefund() ? -base : base;
     }
 
-    public static void show(Stage owner, String title, List<Expense> expenses,
-                               String currencySymbol) {
-        show(owner, title, expenses, currencySymbol, null);
-    }
-
-    public static void show(Stage owner, String title, List<Expense> expenses,
-                               String currencySymbol, CurrencyManager cm) {
+    static void show(SharedState state, String title, List<Expense> expenses) {
         if (expenses == null || expenses.isEmpty()) return;
+        Stage owner = state.getStage();
+        String currencySymbol = state.getCurrencySymbol();
+        CurrencyManager cm = state.getCurrencyManager();
 
         Stage dialog = new Stage();
         dialog.initModality(Modality.WINDOW_MODAL);
@@ -73,7 +70,13 @@ public class DrillDownDialog {
         });
 
         TableColumn<Expense, String> descCol = new TableColumn<>("Description");
-        descCol.setCellValueFactory(new PropertyValueFactory<>("description"));
+        // Lists the actual charges, so the bank's text stays visible next to a name the user gave.
+        descCol.setCellValueFactory(cd -> {
+            Expense e = cd.getValue();
+            String name = state.shownName(e);
+            return new javafx.beans.property.SimpleStringProperty(
+                name.isEmpty() || name.equals(e.getDescription()) ? name : name + " · " + e.getDescription());
+        });
 
         table.getColumns().addAll(amountCol, categoryCol, dateCol, descCol);
         table.setPrefHeight(400);

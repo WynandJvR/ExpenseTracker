@@ -61,12 +61,13 @@ public final class CategoryDetailDialog {
             if (v > 0) s.byMonth.put(ym, v);
             s.allTime += v;
         }
-        // Merchants: the same keyword the app learns rules from ("Checkers Fresh", "Mr D Food").
+        // Merchants, by the user's name for them or else the short form of the bank's ("Checkers Fresh").
         for (Expense e : state.getExpenseList()) {
             if (!category.equals(e.getCategory())) continue;
             double v = state.spendContribution(e);
             if (v == 0) continue;
-            String name = CategorizationRules.keywordFor(e.getDescription());
+            String name = state.getPayeeNames().nameFor(e.getDescription());
+            if (name == null) name = CategorizationRules.keywordFor(e.getDescription());
             if (name == null) name = e.getDescription() == null || e.getDescription().isBlank() ? "(no description)" : e.getDescription();
             double[] agg = s.merchants.computeIfAbsent(name, k -> new double[2]);
             agg[0] += v;

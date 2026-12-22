@@ -109,22 +109,33 @@ public class CategorizationRules {
         String clean = MerchantNames.withoutBankPrefix(description.trim())
             .replaceFirst("(?i)^\\[(CREDIT|TRANSFER)\\]\\s*", "")
             .replaceFirst("(?i)^(POS Purchase|Fuel Purchase|FNB App Payment (To|From)|FNB App Transfer (To|From)"
-                + "|Magtape (Credit|Debit)|Payshap (Credit|Account Off-Us)|Rtc Credit|FNB OB Pmt|Internet Pmt To"
+                + "|Magtape (Credit|Debit)|Payshap (Credit|Account Off-Us)|Rtc Credit|FNB OB Pmt|FNB App Rtc Pmt To|Internet Pmt To"
                 + "|Refund Chq Card Purchase|Credit Voucher Vouch|Debit Order|DebiCheck|Payment To)(\\s+|$)", "");
         clean = MerchantNames.withoutProcessor(clean)
             .replaceAll("\\d{6}\\*\\d{4}.*$", "")
+            .replaceAll("(?<=\\S{3})/\\p{L}/\\S*", "") // "GAMES.EU/O/40404": a payment page, not the shop
+            .replaceAll("(?<=\\S{3})\\*(?=\\S*\\d)\\S{3,}", "") // "GAMES.EU*7K2P"
             .trim();
         String[] words = clean.split("\\s+");
         StringBuilder keyword = new StringBuilder();
         for (String w : words) {
             if (w.isEmpty()) continue;
-            if (keyword.length() > 0 && (w.matches(".*\\d{3,}.*") || w.startsWith("*"))) break;
+            if (keyword.length() > 0 && (w.matches(".*\\d{3,}.*") || w.matches("\\*.*\\d.*") || isReference(w))) break;
             if (keyword.length() > 0) keyword.append(' ');
             keyword.append(w);
             if (keyword.toString().split(" ").length >= 3) break;
         }
         String result = keyword.toString().trim();
         return normalize(result.toLowerCase()).length() >= 3 ? result : null;
+    }
+
+    /**
+     * A code or date that is different next time ("K9QPSX", "AB12CD:34", "23/09"), so a rule with it in
+     * would never match again. A plain branch number ("Main Road 8") is part of the name.
+     */
+    private static boolean isReference(String word) {
+        return word.matches("\\d{1,2}/\\d{1,2}(/\\d{2,4})?")
+            || word.length() >= 5 && word.matches("(?i).*[a-z]\\d+[a-z].*|.*\\d[a-z]+\\d.*");
     }
 
     public Map<String, String> getRules() {

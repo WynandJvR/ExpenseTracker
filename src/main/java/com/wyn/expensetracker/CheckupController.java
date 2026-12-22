@@ -118,7 +118,7 @@ public class CheckupController {
             case REVIEW, STILL_CHARGING -> {
                 actions.add(Ui.button("I know it", "secondary-button", () -> keep(s)));
                 actions.add(Ui.button(item.status() == Checkup.Status.REVIEW ? "I'll cancel it" : "I'll try again", "secondary-button",
-                    () -> decide(s, Checkup.cancelKey(s, LocalDate.now()), "You'll be told if " + s.name() + " charges again")));
+                    () -> decide(s, Checkup.cancelKey(s, LocalDate.now()), "You'll be told if " + state.title(s) + " charges again")));
             }
             case CANCELLING -> actions.add(Ui.button("Keep it after all", "ghost-button", () -> keep(s)));
             case HIDDEN -> actions.add(Ui.button("Put back", "ghost-button", () -> decide(s, null, "Put back")));
@@ -132,10 +132,9 @@ public class CheckupController {
             more.getStyleClass().add("more-button");
             actions.add(more);
         }
-        HBox row = row(s.name(), paymentNote(item), item.status() == Checkup.Status.STILL_CHARGING || s.increase() > 0 && s.active(),
+        HBox row = row(state.title(s), paymentNote(item), item.status() == Checkup.Status.STILL_CHARGING || s.increase() > 0 && s.active(),
             cost, actions);
-        Ui.clickable(row, () -> DrillDownDialog.show(state.getStage(), s.name(), newestFirst(s), state.getCurrencySymbol(),
-            state.getCurrencyManager()));
+        Ui.clickable(row, () -> DrillDownDialog.show(state, state.title(s), newestFirst(s)));
         HoverTip.install(row, "Click to see every charge");
         return row;
     }
@@ -212,11 +211,10 @@ public class CheckupController {
     }
 
     private Node transactionRow(Expense e, String reason, boolean strong, List<Button> actions) {
-        String name = e.getDescription() == null || e.getDescription().isBlank() ? e.getCategory() : e.getDescription();
         VBox amount = new VBox(1, Ui.label(CurrencyManager.fmt(e.getAmount(),
             state.getCurrencyManager().resolveExpenseCurrency(e)), "list-row-amount"), Ui.label(e.getDate().format(DAY), "faint-text"));
         amount.setAlignment(Pos.CENTER_RIGHT);
-        return row(name, reason, strong, amount, actions);
+        return row(state.title(e), reason, strong, amount, actions);
     }
 
     private void setQuery(Expense e, boolean query) {
