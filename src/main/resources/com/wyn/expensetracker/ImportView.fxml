@@ -24,7 +24,7 @@
             <VBox fx:id="dropIdle" spacing="10" alignment="CENTER">
                 <Region styleClass="drop-icon" minWidth="40" minHeight="40" maxWidth="40" maxHeight="40"/>
                 <Label text="Drop bank statements here" styleClass="drop-title"/>
-                <Label text="PDF, CSV, OFX or QIF · you can drop several at once" styleClass="drop-hint"/>
+                <Label text="PDF, CSV, OFX or QIF · exported Gmail works too, for receipts" styleClass="drop-hint"/>
                 <Button text="Choose files…" styleClass="accent-button" onAction="#handleImportStatement"/>
             </VBox>
             <VBox fx:id="dropBusy" spacing="10" alignment="CENTER" visible="false" managed="false">
@@ -75,7 +75,7 @@
         <HBox spacing="14" alignment="CENTER_LEFT" styleClass="card">
             <VBox spacing="2" HBox.hgrow="ALWAYS">
                 <Label text="Receipts" styleClass="card-title"/>
-                <Label text="Photograph a till slip to add its line items (uses on-device text recognition)." styleClass="muted-text" wrapText="true"/>
+                <Label text="Drop your exported Gmail (the zip from Google Takeout) above to match emailed receipts to your payments, or photograph a till slip to add its items. It's all read on this computer." styleClass="muted-text" wrapText="true"/>
             </VBox>
             <Button minWidth="-Infinity" text="Scan receipt…" styleClass="secondary-button" onAction="#handleScanReceipt"/>
         </HBox>

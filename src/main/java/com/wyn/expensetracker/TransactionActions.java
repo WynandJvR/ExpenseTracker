@@ -204,10 +204,14 @@ final class TransactionActions {
         String wanted = name == null ? "" : name.trim(), was = state.getPayeeNames().all().getOrDefault(key, "");
         if (wanted.length() > PayeeNames.MAX_LENGTH) return Result.failed("Use a name of up to " + PayeeNames.MAX_LENGTH + " characters.");
         if (wanted.equals(was)) return Result.unchanged();
-        return run(List.of(new Command() {
+        return run(List.of(nameCommand(key, wanted, was)), Set.of());
+    }
+
+    private Command nameCommand(String key, String name, String was) {
+        return new Command() {
             @Override public void execute() {
                 try {
-                    saveName(key, wanted);
+                    saveName(key, name);
                 } catch (IOException e) {
                     throw new IllegalArgumentException("Couldn't save: " + e.getMessage());
                 }
@@ -219,7 +223,7 @@ final class TransactionActions {
                     System.err.println("Failed to save names: " + e.getMessage());
                 }
             }
-        }), Set.of());
+        };
     }
 
     /** Saved before it's used, so a failed save changes nothing. */
@@ -229,6 +233,69 @@ final class TransactionActions {
         changed.set(key, name);
         state.getStorage().savePayeeNames(changed.all());
         state.getPayeeNames().set(key, name);
+    }
+
+    /**
+     * Attaches emailed receipts to their payments. A receipt also says what the bank didn't: the shop
+     * when the payment has no name or a cut-off one, and from that often the category.
+     */
+    Result attachReceipts(List<ReceiptMatcher.Match> matches) {
+        List<Command> steps = new ArrayList<>();
+        Set<String> categories = new HashSet<>(), named = new HashSet<>();
+        for (ReceiptMatcher.Match m : matches) {
+            Expense old = m.payment();
+            // The ledger may have changed while the list was open.
+            if (hasOwnReceipt(old) || state.getManager().getExpenses().stream().noneMatch(e -> e == old)) continue;
+            String description = old.getDescription() == null ? "" : old.getDescription().trim();
+            if (description.isEmpty() || UnusualFinder.NAMELESS.matcher(description).matches()) description = (description + " " + m.shop()).trim();
+            String category = old.getCategory();
+            if (TransactionClassifier.UNCATEGORIZED.equals(category)) {
+                String likely = suggestCategory(m.shop(), state.getCategorizationRules(), state.getManager().getExpenses());
+                if (likely != null && !TransactionClassifier.TRANSFERS.equals(likely) && !"Income".equals(likely)) category = likely;
+            }
+            Expense updated = copy(old, old.getAmount(), category, old.getDate(), description);
+            categories.add(category);
+            steps.add(new EditExpenseCommand(state.getManager(), old, updated));
+            steps.add(new AttachCommand(updated, m));
+            String key = PayeeNames.key(description);
+            if (isCutOff(key, m.shop()) && state.getPayeeNames().nameFor(description) == null && named.add(key)) steps.add(nameCommand(key, m.shop(), ""));
+        }
+        return steps.isEmpty() ? Result.unchanged() : run(steps, categories);
+    }
+
+    /** Whether the bank's name for a shop is just the start of its real one ("blue door c" for "Blue Door Coffee"). */
+    private static boolean isCutOff(String key, String shop) {
+        String bank = key.replaceAll("[^\\p{L}\\p{N}]+", ""), full = shop.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
+        return bank.length() >= 4 && full.length() > bank.length() && full.startsWith(bank);
+    }
+
+    /** Keeps the receipt's file next to the data for as long as it's attached. */
+    private final class AttachCommand implements Command {
+        private final Expense payment;
+        private final ReceiptMatcher.Match match;
+        private final String fileName;
+
+        AttachCommand(Expense payment, ReceiptMatcher.Match match) {
+            this.payment = payment;
+            this.match = match;
+            this.fileName = "email_" + match.emailed() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8) + match.extension();
+        }
+
+        @Override public void execute() {
+            try {
+                java.nio.file.Files.write(file(), match.file());
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Couldn't save a receipt: " + e.getMessage());
+            }
+            payment.setReceiptPath(fileName);
+        }
+
+        @Override public void undo() {
+            if (fileName.equals(payment.getReceiptPath())) payment.setReceiptPath(null); // not one attached since
+            file().toFile().delete();
+        }
+
+        private java.nio.file.Path file() { return java.nio.file.Path.of(state.getStorage().getReceiptsDir(), fileName); }
     }
 
     // ------------------------------------------------------------ suggestions

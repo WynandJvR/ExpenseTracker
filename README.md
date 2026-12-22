@@ -12,6 +12,7 @@ A desktop app (JavaFX) that turns your bank statements into a clear picture of w
 - **Categories** — built-in list of common South African merchants, plus rules learned from you: change a transaction's category once and similar transactions (and future imports) follow. Right-click → *This is one of my own accounts* turns a payee into a transfer.
 - **No double counting** — re-importing a file, or importing overlapping statements (even a PDF and a CSV of the same period), only adds new transactions; genuine repeated same-day charges are kept.
 - One undo (Ctrl+Z) reverses a whole import. CSV columns and date formats are detected automatically; a mapping dialog appears only when they can't be.
+- **Emailed receipts** — drop in your exported Gmail (the zip from [Google Takeout](https://takeout.google.com), Mail only). Receipts are matched to payments by shop, amount and date, shown for you to approve, then attached. They also name card payments the bank left blank. The email is read on your computer and only the matched receipts are kept.
 - Receipt scanning (OCR via Tesseract) is still available for till slips.
 
 ### Overview
@@ -112,7 +113,7 @@ Each screen is an FXML view with its own controller. They share one `SharedState
 - **Changes** — `TransactionActions` runs, saves and rolls back changes to transactions; `ExpenseManager` holds the ledger and the undo history
 - **Detection** — `SubscriptionFinder` (repeating payments), `UnusualFinder` and `AnomalyDetector` (odd transactions), `Checkup` (what you decided about them), `MerchantNames` (reading bank descriptions)
 - **Forms** — `FormDialog` is the base of every dialog; `Ui` has the shared building blocks
-- **Import** — `StatementImporter`, with `FnbPdfParser`, `CsvStatementParser` and others; `ReceiptScanner` for till slips
+- **Import** — `StatementImporter`, with `FnbPdfParser`, `CsvStatementParser` and others; `MailReader` and `ReceiptMatcher` for emailed receipts; `ReceiptScanner` for till slips
 - **Storage** — `FileStorage` (text files), `ExcelExporter`
 
 ## License

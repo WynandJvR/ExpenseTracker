@@ -228,7 +228,7 @@ public class ImportController {
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle("Import Bank Statements");
         fileChooser.getExtensionFilters().addAll(
-            new FileChooser.ExtensionFilter("Bank statements", "*.pdf", "*.csv", "*.ofx", "*.qfx", "*.qif"),
+            new FileChooser.ExtensionFilter("Bank statements and exported email", "*.pdf", "*.csv", "*.ofx", "*.qfx", "*.qif", "*.zip", "*.mbox", "*.eml"),
             new FileChooser.ExtensionFilter("All files", "*.*")
         );
         if (registry.getAutoImportFolder() != null) {
@@ -292,10 +292,14 @@ public class ImportController {
         }
         List<File> supported = files.stream().filter(StatementImporter::isSupported)
             .sorted(Comparator.comparing(File::getName)).collect(Collectors.toList());
+        List<File> mail = interactive ? files.stream().filter(MailReader::isMail).toList() : List.of();
         if (supported.isEmpty()) {
-            if (interactive) showMsg("Those files aren't bank statements (PDF, CSV, OFX or QIF).", true);
+            if (!mail.isEmpty()) findReceipts(mail);
+            else if (interactive) showMsg("Those files aren't bank statements (PDF, CSV, OFX or QIF) or exported email (ZIP or MBOX).", true);
             return;
         }
+        // Receipts are matched to payments, so the statements have to be in first.
+        if (!mail.isEmpty()) showMsg("The statements go first. Drop the email file again once they're in.", false);
         // Snapshot everything the background thread reads (rules, history, ledger) here on the FX thread.
         StatementImporter importer = new StatementImporter(state.getCategorizationRules(), registry,
             new ArrayList<>(state.getManager().getExpenses()));
@@ -354,6 +358,70 @@ public class ImportController {
     }
 
     /** Adds every prepared file's transactions as one undoable step, then saves. */
+    /** Looks through exported email for receipts of payments that don't have one yet. */
+    private void findReceipts(List<File> mail) {
+        ExpenseManager managerAtStart = state.getManager();
+        List<Expense> waiting = ReceiptMatcher.waiting(managerAtStart.getExpenses());
+        if (waiting.isEmpty()) {
+            showMsg("There are no payments that need a receipt. Import your bank statements first.", true);
+            return;
+        }
+        java.time.LocalDate since = waiting.stream().map(Expense::getDate).min(Comparator.naturalOrder()).orElseThrow().minusDays(7);
+        ReceiptMatcher matcher = new ReceiptMatcher(state.getCurrencyManager());
+        int[] emails = {0};
+        Task<List<ReceiptMatcher.Match>> task = new Task<>() {
+            @Override
+            protected List<ReceiptMatcher.Match> call() throws IOException {
+                List<ReceiptMatcher.Candidate> receipts = new ArrayList<>();
+                for (File f : mail) {
+                    updateMessage("Looking for receipts in " + f.getName() + "…");
+                    emails[0] += MailReader.read(f, new MailReader.Wanted(since, ReceiptMatcher::isReceipt), email -> {
+                        ReceiptMatcher.Candidate c = matcher.candidate(email, ImportController::pdfWords);
+                        if (c != null) receipts.add(c);
+                    });
+                }
+                return matcher.match(waiting, receipts);
+            }
+        };
+        showMsg("", false);
+        setBusy(true);
+        busyLabel.textProperty().bind(task.messageProperty());
+        task.setOnFailed(e -> {
+            busyLabel.textProperty().unbind();
+            setBusy(false);
+            showMsg("Couldn't read that email file: " + task.getException().getMessage(), true);
+        });
+        task.setOnSucceeded(e -> {
+            busyLabel.textProperty().unbind();
+            setBusy(false);
+            if (state.getManager() != managerAtStart) return; // another profile was opened meanwhile
+            List<ReceiptMatcher.Match> found = task.getValue();
+            if (emails[0] == 0) showMsg("There's no email in that file. Use the zip from Google Takeout, or an .mbox file.", true);
+            else if (found.isEmpty()) showMsg("Read " + String.format(Locale.ENGLISH, "%,d", emails[0]) + " emails, but found no receipts for payments that don't have one yet.", false);
+            else Platform.runLater(() -> ReceiptsDialog.form(state, found, this::attachReceipts).show(null));
+        });
+        Thread thread = new Thread(task, "find-receipts");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private String attachReceipts(List<ReceiptMatcher.Match> chosen) {
+        TransactionActions.Result r = new TransactionActions(state).attachReceipts(chosen);
+        if (r.ok()) state.confirmWithUndo("Attached " + chosen.size() + " receipt" + (chosen.size() == 1 ? "" : "s"));
+        return r.error();
+    }
+
+    /** The first pages of a PDF as text; "" if it can't be read. */
+    private static String pdfWords(byte[] pdf) {
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+            org.apache.pdfbox.text.PDFTextStripper stripper = new org.apache.pdfbox.text.PDFTextStripper();
+            stripper.setEndPage(4);
+            return stripper.getText(doc);
+        } catch (IOException | RuntimeException e) {
+            return "";
+        }
+    }
+
     private void commit(List<StatementImporter.Prepared> prepared, boolean interactive) {
         List<StatementImporter.Prepared> work = prepared.stream()
             .filter(StatementImporter.Prepared::hasWork).collect(Collectors.toList());
