@@ -10,8 +10,8 @@
             fx:controller="com.wyn.expensetracker.AnalyticsController"
             fitToWidth="true" hbarPolicy="NEVER" styleClass="scroll-pane"
             visible="false" managed="false">
-    <VBox spacing="20" styleClass="content-view">
-        <padding><Insets top="28" right="32" bottom="28" left="32"/></padding>
+    <VBox spacing="16" styleClass="content-view">
+        <padding><Insets top="24" right="32" bottom="32" left="32"/></padding>
 
         <HBox spacing="10" alignment="CENTER_LEFT">
             <VBox spacing="4" HBox.hgrow="ALWAYS">
@@ -70,7 +70,7 @@
                                     <padding><Insets top="28" bottom="28"/></padding>
                                     <Label text="Budget vs Actual" styleClass="card-title"/>
                                     <Label text="No budgets set" styleClass="chart-empty-title"/>
-                                    <Label text="Right-click a category on the Overview to set a monthly budget." styleClass="chart-empty-hint"/>
+                                    <Label text="Set them with “Budgets and income” on the Overview." styleClass="chart-empty-hint"/>
                                 </VBox>
                             </StackPane>
                         </VBox>

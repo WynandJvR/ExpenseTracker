@@ -16,52 +16,72 @@ public class AnomalyDetector {
         return detect(expenses, selectedMonth, currencySymbol, cm, null);
     }
 
+    /** The ledger worked out once, so many months can be checked cheaply. */
+    record Ledger(List<Expense> all, List<Expense> active, List<List<Expense>> merchants,
+                  SharedState.RecurringCoverage coverage) {}
+
     /**
      * @param precomputed coverage of {@code expenses} (e.g. {@link SharedState#getRecurringCoverage()});
      *                    null computes it here
      */
-    public static List<Anomaly> detect(List<Expense> expenses, YearMonth selectedMonth,
-                                        String currencySymbol, CurrencyManager cm,
-                                        SharedState.RecurringCoverage precomputed) {
-        List<Anomaly> anomalies = new ArrayList<>();
-
+    static Ledger prepare(List<Expense> expenses, CurrencyManager cm, SharedState.RecurringCoverage precomputed) {
         // Imported transactions that stand in for a recurring occurrence (e.g. the rent
         // debit order) are expected bills, just like the generated occurrences.
         SharedState.RecurringCoverage coverage = precomputed != null ? precomputed
             : SharedState.computeRecurringCoverage(expenses, cm);
-        Set<Expense> coveringImports = coverage.coveringImports;
-
         // A generated occurrence that an import already covers is the same payment: keep
         // only the import, or daily totals / averages / IQR lists count it twice.
-        List<Expense> activeExpenses = expenses.stream()
+        List<Expense> active = expenses.stream()
             .filter(e -> !e.isExcluded() && !e.isIncome() && !e.isRefund())
             .filter(e -> e.getRecurringId() == null
                 || !coverage.coveredRecurringIds.contains(e.getRecurringId()))
             .collect(Collectors.toList());
+        return new Ledger(expenses, active, groupByMerchant(active), coverage);
+    }
 
-        List<Expense> monthExpenses = activeExpenses.stream()
+    /** Everything unusual about one month: single transactions, busy days and new categories. */
+    public static List<Anomaly> detect(List<Expense> expenses, YearMonth selectedMonth,
+                                        String currencySymbol, CurrencyManager cm,
+                                        SharedState.RecurringCoverage precomputed) {
+        Ledger ledger = prepare(expenses, cm, precomputed);
+        List<Expense> month = ledger.active().stream()
             .filter(e -> YearMonth.from(e.getDate()).equals(selectedMonth))
             .collect(Collectors.toList());
-
-        if (monthExpenses.isEmpty()) return anomalies;
-
-        // Subscriptions & debit orders first: a price change explains its charge, so the
-        // general checks below leave that charge out ("unusually high", "large", day spikes).
-        List<List<Expense>> merchants = groupByMerchant(activeExpenses);
-        Set<Expense> repriced = detectPriceChanges(anomalies, merchants, monthExpenses, coverage, currencySymbol, cm);
-        detectNewSubscriptions(anomalies, merchants, selectedMonth, expenses, currencySymbol, cm);
-        detectDoubleCharges(anomalies, merchants, selectedMonth, expenses, currencySymbol, cm);
-
-        Set<Expense> explained = Collections.newSetFromMap(new IdentityHashMap<>());
-        explained.addAll(coveringImports);
-        explained.addAll(repriced);
-        detectAmountOutliers(anomalies, activeExpenses, monthExpenses, currencySymbol, cm, explained);
-        detectLargeTransactions(anomalies, activeExpenses, monthExpenses, currencySymbol, cm, explained);
-        detectSpendingSpikes(anomalies, activeExpenses, monthExpenses, selectedMonth, currencySymbol, cm, explained);
-        detectNewCategories(anomalies, expenses, activeExpenses, monthExpenses, selectedMonth);
-
+        List<Anomaly> anomalies = new ArrayList<>();
+        if (month.isEmpty()) return anomalies;
+        Set<Expense> explained = detectTransactions(anomalies, ledger, month, currencySymbol, cm);
+        detectSpendingSpikes(anomalies, ledger.active(), month, selectedMonth, currencySymbol, cm, explained);
+        detectNewCategories(anomalies, expenses, ledger.active(), month, selectedMonth);
         anomalies.sort(Comparator.comparingDouble(Anomaly::getSeverity).reversed());
         return anomalies;
+    }
+
+    /** Unusual single transactions on or after {@code since}. */
+    static List<Anomaly> transactionsSince(Ledger ledger, LocalDate since, String currencySymbol, CurrencyManager cm) {
+        List<Anomaly> anomalies = new ArrayList<>();
+        detectTransactions(anomalies, ledger,
+            ledger.active().stream().filter(e -> !e.getDate().isBefore(since)).collect(Collectors.toList()), currencySymbol, cm);
+        return anomalies;
+    }
+
+    /** @return charges already explained (expected bills and price changes), which later checks leave out */
+    private static Set<Expense> detectTransactions(List<Anomaly> anomalies, Ledger ledger, List<Expense> checked,
+                                                   String cs, CurrencyManager cm) {
+        // Subscriptions & debit orders first: a price change explains its charge, so the
+        // general checks leave that charge out ("unusually high", "large", day spikes).
+        Set<Expense> repriced = detectPriceChanges(anomalies, ledger.merchants(), checked, ledger.coverage(), cs, cm);
+        detectDoubleCharges(anomalies, ledger.merchants(), identitySet(checked), ledger.all(), cs, cm);
+        Set<Expense> explained = identitySet(ledger.coverage().coveringImports);
+        explained.addAll(repriced);
+        detectAmountOutliers(anomalies, ledger.active(), checked, cs, cm, explained);
+        detectLargeTransactions(anomalies, ledger.active(), checked, cs, cm, explained);
+        return explained;
+    }
+
+    private static Set<Expense> identitySet(Collection<Expense> items) {
+        Set<Expense> set = Collections.newSetFromMap(new IdentityHashMap<>());
+        set.addAll(items);
+        return set;
     }
 
     private static void detectAmountOutliers(List<Anomaly> anomalies, List<Expense> all,
@@ -93,7 +113,9 @@ public class AnomalyDetector {
                     String.format("%s: %s is unusually high for %s (typical range: %s - %s)",
                         e.getCategory(), UIUtils.fmt(baseAmount, cs), e.getCategory(),
                         UIUtils.fmt(q1, cs), UIUtils.fmt(q3, cs)),
-                    e, e.getDate(), severity));
+                    e, e.getDate(), severity)
+                    .because(String.format("Much more than usual for %s (mostly %s to %s)",
+                        e.getCategory(), UIUtils.fmt(q1, cs), UIUtils.fmt(q3, cs))));
             }
         }
     }
@@ -116,7 +138,8 @@ public class AnomalyDetector {
                         UIUtils.fmt(baseAmount, cs),
                         e.getDescription() != null ? e.getDescription() : e.getCategory(),
                         UIUtils.fmt(avgAmount, cs)),
-                    e, e.getDate(), severity));
+                    e, e.getDate(), severity)
+                    .because(String.format("%.0f times your average transaction", baseAmount / avgAmount)));
             }
         }
     }
@@ -188,7 +211,7 @@ public class AnomalyDetector {
         Map<String, List<Expense>> byKey = new LinkedHashMap<>();
         for (Expense e : active) {
             if (e.getRecurringId() != null || e.getDate() == null) continue;
-            String key = RecurringPatternDetector.normalizeDescription(e.getDescription());
+            String key = MerchantNames.normalizeDescription(e.getDescription());
             if (key.isEmpty()) continue;
             byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
         }
@@ -203,7 +226,7 @@ public class AnomalyDetector {
                 if (seen.size() > MAX_BUCKET) continue;
                 for (int j : seen) {
                     if (find(parent, i) != find(parent, j)
-                            && RecurringPatternDetector.sameMerchantKey(keys.get(i), keys.get(j))) {
+                            && MerchantNames.sameMerchantKey(keys.get(i), keys.get(j))) {
                         parent[find(parent, i)] = find(parent, j);
                     }
                 }
@@ -285,19 +308,17 @@ public class AnomalyDetector {
             addPriceChange(anomalies, charge, toBase(occurrence, cm), toBase(charge, cm), true, cs);
             flagged.add(charge);
         }
-        Set<Expense> inMonth = Collections.newSetFromMap(new IdentityHashMap<>());
-        inMonth.addAll(month);
+        Set<Expense> inMonth = identitySet(month);
         for (List<Expense> group : merchants) {
             for (int i = 2; i < group.size(); i++) {
                 Expense charge = group.get(i);
                 if (!inMonth.contains(charge) || flagged.contains(charge)) continue;
-                List<Expense> before = group.subList(Math.max(0, i - 3), i);
-                if (!looksLikeBill(before, cm)) continue;
                 // Same company isn't enough: "VODACOM AIRTIME" is not the "VODACOM DEBIT ORDER" contract.
-                // Compare the descriptions as printed (reference numbers aside), not the grouping key.
-                String paid = SharedState.paymentKey(charge.getDescription());
-                if (before.stream().noneMatch(b -> RecurringPatternDetector.sameMerchantKey(
-                        SharedState.paymentKey(b.getDescription()), paid))) continue;
+                List<Expense> before = new ArrayList<>();
+                for (int k = i - 1; k >= 0 && before.size() < 3; k--) {
+                    if (MerchantNames.samePayment(group.get(k).getDescription(), charge.getDescription())) before.add(0, group.get(k));
+                }
+                if (!looksLikeBill(before, cm)) continue;
                 double usual = median(before.stream().map(e -> toBase(e, cm)).collect(Collectors.toList()));
                 double now = toBase(charge, cm);
                 if (Math.abs(now - usual) < Math.max(PRICE_CHANGE_MIN_AMOUNT, usual * PRICE_CHANGE_MIN_FRACTION)) continue;
@@ -320,52 +341,20 @@ public class AnomalyDetector {
             recurring ? " Update the recurring amount if it's permanent." : "");
         // Increases matter more; doubling or more is as loud as it gets.
         double severity = up ? Math.min(0.45 + Math.abs(change) / 2, 1.0) : 0.35;
-        anomalies.add(new Anomaly(Anomaly.AnomalyType.PRICE_CHANGE, msg, charge, charge.getDate(), severity));
-    }
-
-    /**
-     * A merchant that has recently started charging the same amount at a steady interval
-     * (2-3 charges so far, the latest this month) and isn't set up as a recurring bill yet.
-     */
-    private static void detectNewSubscriptions(List<Anomaly> anomalies, List<List<Expense>> merchants,
-                                               YearMonth selectedMonth, List<Expense> ledger,
-                                               String cs, CurrencyManager cm) {
-        List<String> recurringNames = new ArrayList<>();
-        for (Expense e : ledger) {
-            RecurringExpense src = e.getSourceRecurringExpense();
-            if (src != null && src.getDescription() != null) recurringNames.add(src.getDescription());
-        }
-        for (List<Expense> group : merchants) {
-            if (group.size() < 2 || group.size() > 3) continue;
-            Expense latest = group.get(group.size() - 1);
-            if (!YearMonth.from(latest.getDate()).equals(selectedMonth)) continue;
-            if (!looksLikeBill(group, cm)) continue;
-            // Subscriptions charge a fixed price; two similar grocery shops a month apart don't.
-            DoubleSummaryStatistics amounts = group.stream().mapToDouble(e -> toBase(e, cm)).summaryStatistics();
-            if (amounts.getMax() - amounts.getMin() > Math.max(1, amounts.getMax() * 0.02)) continue;
-            if (recurringNames.stream().anyMatch(n -> RecurringPatternDetector.sameMerchant(n, latest.getDescription()))) continue;
-            long gap = java.time.temporal.ChronoUnit.DAYS.between(group.get(0).getDate(), latest.getDate())
-                / (group.size() - 1);
-            // Weekly "subscriptions" are mostly habits (the Friday coffee), not sign-ups.
-            if (gap < 25) continue;
-            String every = gap <= 45 ? "monthly" : gap <= 120 ? "quarterly" : "yearly";
-            anomalies.add(new Anomaly(Anomaly.AnomalyType.NEW_SUBSCRIPTION,
-                String.format("New subscription? %s has charged %s %d times since %s, %s. "
-                        + "Add it under Recurring to see it coming.",
-                    payee(latest), UIUtils.fmt(toBase(latest, cm), cs), group.size(), group.get(0).getDate(), every),
-                latest, latest.getDate(), 0.45));
-        }
+        anomalies.add(new Anomaly(Anomaly.AnomalyType.PRICE_CHANGE, msg, charge, charge.getDate(), severity)
+            .asDecrease(!up)
+            .because(String.format("Price went %s from %s (%s)", up ? "up" : "down", UIUtils.fmt(usual, cs), pct)));
     }
 
     /** The same amount at the same merchant twice within a few days: possibly billed twice. */
     private static void detectDoubleCharges(List<Anomaly> anomalies, List<List<Expense>> merchants,
-                                            YearMonth selectedMonth, List<Expense> ledger,
+                                            Set<Expense> checked, List<Expense> ledger,
                                             String cs, CurrencyManager cm) {
         List<Expense> refunds = ledger.stream().filter(e -> e.isRefund() && e.getDate() != null).collect(Collectors.toList());
         for (List<Expense> group : merchants) {
             for (int i = 1; i < group.size(); i++) {
                 Expense a = group.get(i - 1), b = group.get(i);
-                if (!YearMonth.from(b.getDate()).equals(selectedMonth)) continue;
+                if (!checked.contains(b)) continue;
                 double amt = toBase(b, cm);
                 if (amt < DOUBLE_CHARGE_MIN_AMOUNT || Math.abs(toBase(a, cm) - amt) >= 0.005) continue;
                 long days = java.time.temporal.ChronoUnit.DAYS.between(a.getDate(), b.getDate());
@@ -373,7 +362,7 @@ public class AnomalyDetector {
                 // The bank already reversed one of them.
                 boolean reversed = refunds.stream().anyMatch(r -> Math.abs(toBase(r, cm) - amt) < 0.005
                     && !r.getDate().isBefore(a.getDate()) && !r.getDate().isAfter(b.getDate().plusDays(14))
-                    && RecurringPatternDetector.sameMerchant(r.getDescription(), b.getDescription()));
+                    && MerchantNames.sameMerchant(r.getDescription(), b.getDescription()));
                 // Bought at that exact amount several times before (e.g. R500 prepaid electricity): a habit.
                 long habitual = group.subList(0, i - 1).stream().filter(x -> Math.abs(toBase(x, cm) - amt) < 0.005).count();
                 if (reversed || habitual >= 3) continue;
@@ -381,7 +370,9 @@ public class AnomalyDetector {
                     String.format("Charged twice? %s at %s on %s%s. If you only paid once, query it with your bank.",
                         UIUtils.fmt(amt, cs), payee(b), a.getDate(),
                         days == 0 ? " (both the same day)" : " and " + b.getDate()),
-                    b, b.getDate(), 0.6));
+                    b, b.getDate(), 0.6)
+                    .because("Possibly charged twice: the same amount " + (days == 0 ? "earlier that day"
+                        : days == 1 ? "the day before" : days + " days before")));
                 i++; // a third identical charge would pair with b again
             }
         }

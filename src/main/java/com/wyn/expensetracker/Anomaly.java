@@ -7,10 +7,12 @@ public class Anomaly {
         AMOUNT_OUTLIER, NEW_CATEGORY, SPENDING_SPIKE, LARGE_TRANSACTION,
         /** A subscription/debit order charged at a different price than usual. */
         PRICE_CHANGE,
-        /** A merchant that has started charging the same amount at a regular interval. */
-        NEW_SUBSCRIPTION,
         /** The same amount at the same merchant twice within a few days. */
-        DUPLICATE_CHARGE
+        DUPLICATE_CHARGE,
+        /** A fee for something that bounced, was declined or was late. */
+        PENALTY_FEE,
+        /** The first debit order by a company that never collected money before. */
+        NEW_DEBIT_ORDER
     }
 
     private final AnomalyType type;
@@ -19,6 +21,8 @@ public class Anomaly {
     private final LocalDate date;
     private final double severity; // 0.0-1.0
     private final String subject;  // e.g. the category for NEW_CATEGORY; part of the dismiss key
+    private String reason;
+    private boolean decrease;
 
     public Anomaly(AnomalyType type, String message, Expense expense, LocalDate date, double severity) {
         this(type, message, expense, date, severity, null);
@@ -33,6 +37,24 @@ public class Anomaly {
         this.severity = severity;
         this.subject = subject;
     }
+
+    /** Sets the short reason shown next to the transaction itself, which already gives the payee, date and amount. */
+    Anomaly because(String reason) {
+        this.reason = reason;
+        return this;
+    }
+
+    /** Marks a price change as a drop. */
+    Anomaly asDecrease(boolean decrease) {
+        this.decrease = decrease;
+        return this;
+    }
+
+    /** False for a price that went down, which is nobody's problem. */
+    boolean isIncrease() { return !decrease; }
+
+    /** Why this transaction stands out, without repeating the transaction. */
+    public String getReason() { return reason != null ? reason : message; }
 
     public String getSubject() { return subject; }
 

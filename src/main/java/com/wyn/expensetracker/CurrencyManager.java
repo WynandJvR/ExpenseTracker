@@ -124,8 +124,7 @@ public class CurrencyManager {
 
     /** Format amount with the given currency code's symbol. */
     public static String fmt(double amount, String currencyCode) {
-        String symbol = getSymbol(currencyCode);
-        return symbol + String.format("%.2f", amount);
+        return UIUtils.fmt(amount, getSymbol(currencyCode));
     }
 
     /** Get display string for combo boxes: "ZAR (R)" */

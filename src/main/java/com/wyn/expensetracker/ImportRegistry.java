@@ -190,6 +190,13 @@ public class ImportRegistry {
      * identical R8 fees on the same day stay distinct while a re-imported line matches.
      * Without a balance, an occurrence counter within the file does the same job.
      */
+    /** One account, by its last digits: banks rename products ("Easy Account") between statements. */
+    static String accountKey(String bank, String label) {
+        String text = label == null ? "" : label;
+        String digits = text.replaceAll("\\D", "");
+        return bank + ":" + (digits.isEmpty() ? text : digits);
+    }
+
     public static void assignFingerprints(List<ImportItem> items, String accountKey) {
         Map<String, Integer> seen = new HashMap<>();
         for (ImportItem item : items) {

@@ -1,466 +1,262 @@
 package com.wyn.expensetracker;
 
-import javafx.animation.FadeTransition;
 import javafx.application.Platform;
-import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.fxml.FXML;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
-import javafx.util.Duration;
 
 import java.io.IOException;
 import java.time.LocalDate;
-import java.time.Month;
 import java.time.YearMonth;
-import java.time.format.TextStyle;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
+/** The app frame: navigation, the period picker, undo/redo, profiles and keyboard shortcuts. */
 public class MainController {
 
-    // --- Navigation ---
+    // --- Frame ---
     @FXML private StackPane contentArea;
+    @FXML private HBox periodBox;
+    @FXML private Button undoButton;
+    @FXML private Button redoButton;
+    @FXML private Button helpButton;
+    @FXML private Button addButton;
+    @FXML private MenuButton profileMenu;
+    @FXML private Label saveProblemLabel;
+
+    // --- Navigation ---
     @FXML private ToggleButton navDashboard;
     @FXML private ToggleButton navExpenses;
     @FXML private ToggleButton navRecurring;
     @FXML private ToggleButton navImport;
+    @FXML private ToggleButton navCheckup;
     @FXML private ToggleButton navAnalytics;
     @FXML private ToggleButton navDebts;
     @FXML private ToggleButton navSettings;
 
-    // --- Sub-views (fx:include root nodes) ---
+    // --- Screens (fx:include root nodes) and their controllers (<fx:id>Controller) ---
     @FXML private Node dashboard;
     @FXML private Node expenses;
     @FXML private Node recurring;
     @FXML private Node importTab;
+    @FXML private Node checkup;
     @FXML private Node analytics;
     @FXML private Node debtsTab;
     @FXML private Node settings;
-
-    // --- Sub-controllers (fx:include convention: <fx:id>Controller) ---
     @FXML private DashboardController dashboardController;
     @FXML private ExpensesController expensesController;
     @FXML private RecurringController recurringController;
     @FXML private ImportController importTabController;
+    @FXML private CheckupController checkupController;
     @FXML private AnalyticsController analyticsController;
     @FXML private DebtController debtsTabController;
     @FXML private SettingsController settingsController;
 
-    // --- Toolbar ---
-    @FXML private Button undoButton;
-    @FXML private Button redoButton;
-    @FXML private ComboBox<Integer> yearCombo;
-    @FXML private ComboBox<Month> monthCombo;
-    @FXML private ComboBox<String> profileCombo;
+    /** One screen. It's only redrawn while it's on show; otherwise it's marked stale until opened. */
+    private static final class View {
+        final String name;
+        final ToggleButton nav;
+        final Node node;
+        final Runnable refresh;
+        /** Whether the period picker means anything on this screen. */
+        final boolean monthly;
+        boolean stale = true;
 
-    // --- Status bar ---
-    @FXML private Label statusSaveLabel;
-    @FXML private Label statusCountLabel;
+        View(String name, ToggleButton nav, Node node, Runnable refresh, boolean monthly) {
+            this.name = name;
+            this.nav = nav;
+            this.node = node;
+            this.refresh = refresh;
+            this.monthly = monthly;
+        }
 
-    // --- Shared state ---
+        void refreshIfStale() {
+            if (!stale) return;
+            stale = false;
+            refresh.run();
+        }
+    }
+
+    private final List<View> views = new ArrayList<>();
+    private View current;
+
     private SharedState state;
-    private boolean refreshingTable = false;
-    // Set while the profile combo is updated in code, so its onAction doesn't trigger a second switch.
-    private boolean updatingProfileCombo = false;
+    private TransactionActions actions;
+    private PeriodPicker periodPicker;
+    private boolean refreshing = false;
     // Last non-maximized window bounds, tracked continuously so we can restore a sensible
     // floating size even when the app is closed while maximized.
     private double lastFloatW = Double.NaN, lastFloatH = Double.NaN;
     private double lastFloatX = Double.NaN, lastFloatY = Double.NaN;
 
-    @FXML
-    public void initialize() {
-        // Minimal — most setup happens in initializeData()
-    }
-
     public void initializeData(ExpenseManager manager, FileStorage storage,
                                ObservableList<String> categories, Map<YearMonth, Double> incomes,
                                Stage stage, ProfileManager profileManager) {
-
-        // Create shared state
         state = new SharedState(manager, storage, categories, incomes, stage, profileManager);
+        state.loadProfileData();
+        state.setRefreshCallback(this::refreshAll);
+        state.setUndoCallback(this::handleUndo);
+        actions = new TransactionActions(state);
 
-        // Load budgets
-        try {
-            state.setBudgets(storage.loadBudgets());
-        } catch (IOException e) {
-            state.setBudgets(new HashMap<>());
-        }
-
-        // Load categorization rules
-        try {
-            state.getCategorizationRules().loadFrom(storage.loadCategorizationRules());
-        } catch (IOException e) {
-            System.err.println("Failed to load categorization rules: " + e.getMessage());
-        }
-
-        // Load tags
-        try {
-            state.getTags().setAll(storage.loadTags());
-        } catch (IOException e) {
-            System.err.println("Failed to load tags: " + e.getMessage());
-        }
-
-        // Load savings goals
-        try {
-            state.getSavingsGoals().setAll(storage.loadGoals());
-            state.getGoalContributions().setAll(storage.loadGoalContributions());
-        } catch (IOException e) {
-            System.err.println("Failed to load savings goals: " + e.getMessage());
-        }
-
-        // Load dismissed anomalies
-        try {
-            state.getDismissedAnomalyKeys().addAll(storage.loadDismissedAnomalies());
-        } catch (IOException e) {
-            System.err.println("Failed to load dismissed anomalies: " + e.getMessage());
-        }
-
-        // Load exchange rates and base currency
-        try {
-            String baseCurrency = storage.loadBaseCurrency();
-            state.getCurrencyManager().setBaseCurrency(baseCurrency);
-            state.setCurrencySymbol(CurrencyManager.getSymbol(baseCurrency));
-            state.getCurrencyManager().setExchangeRates(storage.loadExchangeRates());
-        } catch (IOException e) {
-            System.err.println("Failed to load exchange rates: " + e.getMessage());
-        }
-
-        // Load debts
-        try {
-            state.getDebts().setAll(storage.loadDebts());
-            state.getDebtPayments().setAll(storage.loadDebtPayments());
-        } catch (IOException e) {
-            System.err.println("Failed to load debts: " + e.getMessage());
-        }
-
-        // Set refresh callback
-        state.setRefreshCallback(this::refreshTable);
-
-        // Setup toolbar combos
-        setupToolbarCombos();
-
-        // Setup navigation
+        setupToolbar();
         setupNavigation();
-
-        // Install the global toast overlay for transient confirmations
+        updateProfileMenu();
         Toast.init(contentArea);
 
         // Tooltips declared in the FXML views use the flicker-free hover tips too.
-        javafx.scene.Parent root = contentArea;
+        Parent root = contentArea;
         while (root.getParent() != null) root = root.getParent();
         HoverTip.adopt(root);
 
-        // Cross-screen shortcuts: "Sort them" / "Review uncategorised" and "Import" buttons
+        linkScreens();
+        initScreens();
+        state.periodProperty().addListener((obs, was, now) -> refreshViews());
+
+        navDashboard.setSelected(true);
+        refreshAll();
+        restoreUIState();
+        showLatestMonthWithDataIfEmpty();
+        trackWindow(stage);
+    }
+
+    /** Links that take the user from one screen to the right place on another. */
+    private void linkScreens() {
         Runnable reviewUncategorized = () -> {
             navExpenses.setSelected(true);
             expensesController.showUncategorized();
         };
         dashboardController.setNavigation(reviewUncategorized, () -> navImport.setSelected(true));
-        dashboardController.setOnSelectMonth(this::showMonth);
+        dashboardController.setOnOpenCheckup(() -> navCheckup.setSelected(true));
+        recurringController.setOnOpenCheckup(() -> navCheckup.setSelected(true));
+        checkupController.setOnGoToImport(() -> navImport.setSelected(true));
+        dashboardController.setOnSelectMonth(state::setSelectedYearMonth);
         dashboardController.setOnShowCategory(category -> {
             navExpenses.setSelected(true);
             expensesController.showCategoryAllTime(category);
         });
-        importTabController.setOnReviewUncategorized(reviewUncategorized);
-        importTabController.setOnImported(latestImported -> {
-            // Show the newest imported month right away (unless it's in the future).
-            if (latestImported != null && !latestImported.isAfter(YearMonth.now())) showMonth(latestImported);
+        dashboardController.setOnShowType(type -> {
+            navExpenses.setSelected(true);
+            expensesController.showTypeThisMonth(type);
         });
+        importTabController.setOnReviewUncategorized(reviewUncategorized);
+        importTabController.setOnImported(latest -> {
+            // Show the newest imported month right away (unless it's in the future).
+            if (latest != null && !latest.isAfter(YearMonth.now())) state.setSelectedYearMonth(latest);
+        });
+    }
 
-        // Initialize sub-controllers
+    private void initScreens() {
         dashboardController.init(state);
-        expensesController.init(state);
+        expensesController.init(state, actions);
         recurringController.init(state);
         importTabController.init(state);
+        checkupController.init(state);
         analyticsController.init(state);
         debtsTabController.init(state);
         settingsController.init(state);
-
-        // Select default view
-        navDashboard.setSelected(true);
-
-        // Initial refresh
-        refreshTable();
-
-        // Restore UI state from previous session
-        restoreUIState();
-        showLatestMonthWithDataIfEmpty();
-
-        // Track floating (non-maximized) bounds so a session closed while maximized still
-        // restores to a usable size rather than snapping to the default.
-        stage.widthProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatW = nv.doubleValue(); });
-        stage.heightProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatH = nv.doubleValue(); });
-        stage.xProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatX = nv.doubleValue(); });
-        stage.yProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatY = nv.doubleValue(); });
-
-        // Restore window size/position once the stage is shown (after the scene sizes it)
-        Map<String, String> savedState = state.getStorage().loadUIState();
-        stage.setOnShown(e -> applyWindowGeometry(savedState));
-
-        // Save UI state on window close
-        stage.setOnCloseRequest(e -> saveUIState());
     }
 
-    // ======================== TOOLBAR SETUP ========================
+    private void setupToolbar() {
+        periodPicker = new PeriodPicker(state.periodProperty(), this::hasTransactions);
+        periodBox.getChildren().setAll(periodPicker);
+        HoverTip.install(undoButton, "Undo (" + Shortcuts.command("Z") + ")");
+        HoverTip.install(redoButton, "Redo (" + Shortcuts.redo() + ")");
+        HoverTip.install(helpButton, "Keyboard shortcuts (F1)");
+        HoverTip.install(addButton, "Add a transaction by hand (" + Shortcuts.command("N") + ")");
+    }
 
-    private void setupToolbarCombos() {
-        // Profile combo
-        profileCombo.setItems(FXCollections.observableArrayList(state.getProfileManager().listProfiles()));
-        profileCombo.setValue(state.getProfileManager().getActiveProfile());
-        profileCombo.setOnAction(e -> {
-            // Programmatic updates (create/rename/delete) do their own switch.
-            if (updatingProfileCombo) return;
-            String selected = profileCombo.getValue();
-            if (selected != null && !selected.equals(state.getProfileManager().getActiveProfile())) {
-                switchToProfile(selected);
-            }
-        });
-
-        // Year/month combos
-        yearCombo.setItems(state.getYearList());
-        UIUtils.setupComboCellFactory(yearCombo);
-
-        monthCombo.setItems(FXCollections.observableArrayList(Month.values()));
-        UIUtils.setupComboCellFactory(monthCombo);
-
-        // Period selectors — skip during refreshTable()
-        yearCombo.valueProperty().addListener((obs, oldVal, newVal) -> {
-            state.setSelectedYear(newVal);
-            if (!refreshingTable) {
-                refreshAllViews();
-            }
-        });
-        monthCombo.valueProperty().addListener((obs, oldVal, newVal) -> {
-            state.setSelectedMonth(newVal);
-            if (!refreshingTable) {
-                refreshAllViews();
-            }
-        });
-
-        // Recurring income from storage (base currency is now managed in the Settings view)
-        state.setRecurringIncome(state.getStorage().loadRecurringIncome());
+    private boolean hasTransactions(YearMonth ym) {
+        for (Expense e : state.getExpenseList()) {
+            if (YearMonth.from(e.getDate()).equals(ym)) return true;
+        }
+        return false;
     }
 
     // ======================== NAVIGATION ========================
 
     private void setupNavigation() {
-        ToggleGroup navGroup = new ToggleGroup();
-        navDashboard.setToggleGroup(navGroup);
-        navExpenses.setToggleGroup(navGroup);
-        navRecurring.setToggleGroup(navGroup);
-        navImport.setToggleGroup(navGroup);
-        navAnalytics.setToggleGroup(navGroup);
-        navDebts.setToggleGroup(navGroup);
-        navSettings.setToggleGroup(navGroup);
+        views.add(new View("dashboard", navDashboard, dashboard, dashboardController::refresh, true));
+        views.add(new View("expenses", navExpenses, expenses, expensesController::refresh, true));
+        views.add(new View("import", navImport, importTab, importTabController::refresh, false));
+        views.add(new View("checkup", navCheckup, checkup, checkupController::refresh, false));
+        views.add(new View("recurring", navRecurring, recurring, recurringController::refresh, false));
+        views.add(new View("analytics", navAnalytics, analytics, analyticsController::refresh, true));
+        views.add(new View("debts", navDebts, debtsTab, debtsTabController::refresh, false));
+        views.add(new View("settings", navSettings, settings, settingsController::refresh, false));
 
-        navGroup.selectedToggleProperty().addListener((obs, oldToggle, newToggle) -> {
-            if (newToggle == null) {
-                if (oldToggle != null) oldToggle.setSelected(true);
-                return;
+        ToggleGroup group = new ToggleGroup();
+        for (View v : views) {
+            v.nav.setToggleGroup(group);
+            v.nav.setUserData(v);
+        }
+        group.selectedToggleProperty().addListener((obs, was, now) -> {
+            if (now == null) {
+                if (was != null) was.setSelected(true); // clicking the open screen keeps it open
+            } else {
+                open((View) now.getUserData());
             }
-            if (newToggle == navDashboard) switchView("dashboard");
-            else if (newToggle == navExpenses) switchView("expenses");
-            else if (newToggle == navRecurring) switchView("recurring");
-            else if (newToggle == navImport) switchView("import");
-            else if (newToggle == navAnalytics) switchView("analytics");
-            else if (newToggle == navDebts) switchView("debts");
-            else if (newToggle == navSettings) switchView("settings");
         });
     }
 
-    private void switchView(String viewName) {
-        dashboard.setVisible(false); dashboard.setManaged(false);
-        expenses.setVisible(false); expenses.setManaged(false);
-        recurring.setVisible(false); recurring.setManaged(false);
-        importTab.setVisible(false); importTab.setManaged(false);
-        analytics.setVisible(false); analytics.setManaged(false);
-        debtsTab.setVisible(false); debtsTab.setManaged(false);
-        settings.setVisible(false); settings.setManaged(false);
-
-        Node target = switch (viewName) {
-            case "expenses" -> expenses;
-            case "recurring" -> recurring;
-            case "import" -> importTab;
-            case "analytics" -> analytics;
-            case "debts" -> debtsTab;
-            case "settings" -> settings;
-            default -> dashboard;
-        };
-        target.setVisible(true);
-        target.setManaged(true);
-        state.setCurrentViewName(viewName);
-
-        if ("settings".equals(viewName)) settingsController.refresh();
-
-        UIUtils.animateViewFadeIn(target);
+    private void open(View view) {
+        current = view;
+        state.setCurrentViewName(view.name);
+        for (View v : views) Ui.show(v.node, v == view);
+        periodPicker.setVisible(view.monthly);
+        view.refreshIfStale();
+        UIUtils.animateViewFadeIn(view.node);
     }
 
     // ======================== REFRESH ========================
 
-    private void refreshTable() {
-        if (refreshingTable) return;
-        refreshingTable = true;
+    /** After any change to the data. */
+    private void refreshAll() {
+        if (refreshing) return;
+        refreshing = true;
         try {
-            // Sync data from manager to observable lists
             state.syncExpenseList();
             state.syncRecurringList();
-
-            // Update year list
-            updateYearList();
-
-            // Refresh all sub-controllers
-            refreshAllViews();
-
-            // Update toolbar state
-            updateUndoRedoButtons();
-            updateStatusBar();
+            undoButton.setDisable(!state.getManager().canUndo());
+            redoButton.setDisable(!state.getManager().canRedo());
+            updateSaveProblem();
+            int waiting = state.getCheckup().waiting();
+            navCheckup.setText(waiting == 0 ? "Check-up" : "Check-up (" + waiting + ")");
+            refreshViews();
         } catch (Exception e) {
             System.err.println("Error refreshing: " + e.getMessage());
+            e.printStackTrace();
         } finally {
-            refreshingTable = false;
+            refreshing = false;
         }
     }
 
-    private void refreshAllViews() {
-        updateStatusBar();
-        expensesController.refresh();
-        dashboardController.refresh();
-        analyticsController.refresh();
-        recurringController.refresh();
-        importTabController.refresh();
-        debtsTabController.refresh();
-        settingsController.refresh();
+    /** Redraws the open screen now and the others when they're next opened. */
+    private void refreshViews() {
+        for (View v : views) v.stale = true;
+        if (current != null) current.refreshIfStale();
     }
 
-    private void updateYearList() {
-        Integer selectedYear = yearCombo.getValue();
-        Month selectedMonth = monthCombo.getValue();
-
-        Set<Integer> years = new TreeSet<>();
-        for (Expense expense : state.getExpenseList()) {
-            years.add(expense.getDate().getYear());
-        }
-        // An empty ledger (first run / new profile) still needs a selected period, otherwise
-        // the Overview skips its refresh and keeps showing the previous profile's numbers.
-        if (years.isEmpty()) years.add(LocalDate.now().getYear());
-        state.getYearList().setAll(years);
-
-        if (selectedYear != null && state.getYearList().contains(selectedYear)) {
-            yearCombo.setValue(selectedYear);
-        } else {
-            int currentYear = LocalDate.now().getYear();
-            if (state.getYearList().contains(currentYear)) {
-                yearCombo.setValue(currentYear);
-            } else if (!state.getYearList().isEmpty()) {
-                yearCombo.setValue(state.getYearList().get(state.getYearList().size() - 1));
-            }
-        }
-
-        if (selectedMonth != null) {
-            monthCombo.setValue(selectedMonth);
-        } else if (yearCombo.getValue() != null) {
-            monthCombo.setValue(Month.of(LocalDate.now().getMonthValue()));
-        }
-    }
-
-    private void updateUndoRedoButtons() {
-        undoButton.setDisable(!state.getManager().canUndo());
-        redoButton.setDisable(!state.getManager().canRedo());
-    }
-
-    private void updateStatusBar() {
+    private void updateSaveProblem() {
+        String problem = null;
         if (state.getLastSaveError() != null) {
-            statusSaveLabel.setText("Save failed: " + state.getLastSaveError());
+            problem = "Your last change isn't saved: " + state.getLastSaveError();
         } else if (state.getStorage().isExpenseSaveBlocked()) {
-            statusSaveLabel.setText("Saving disabled — expense file could not be read");
-        } else {
-            statusSaveLabel.setText("All changes saved");
+            problem = "Saving is off because your transactions file couldn't be read. Restart the app to try again.";
         }
-
-        int total = state.getExpenseList().size();
-        YearMonth shown = state.getSelectedYearMonth();
-        long thisMonth = shown == null ? 0 : state.getExpenseList().stream()
-            .filter(e -> YearMonth.from(e.getDate()).equals(shown)).count();
-        YearMonth selectedYm = state.getSelectedYearMonth();
-        // Same net-spend definition as the dashboard (countsAsSpend + refund netting).
-        double monthTotal = selectedYm != null
-            ? state.netSpendForMonth(selectedYm)
-            : state.netSpend(state.getFilteredData());
-
-        String monthLabel = "this month";
-        if (yearCombo.getValue() != null && monthCombo.getValue() != null) {
-            monthLabel = monthCombo.getValue().getDisplayName(TextStyle.SHORT, Locale.getDefault())
-                + " " + yearCombo.getValue();
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(String.format(Locale.US, "%,d transactions  ·  %s: %d, spent %s", total, monthLabel, thisMonth,
-            UIUtils.fmt(monthTotal, state.getCurrencySymbol())));
-
-        YearMonth ym = selectedYm;
-        if (ym != null) {
-            double effectiveIncome = state.incomeForMonth(ym);
-            if (effectiveIncome > 0) {
-                double remaining = effectiveIncome - monthTotal;
-                sb.append(String.format(", left %s", UIUtils.fmt(remaining, state.getCurrencySymbol())));
-            }
-        }
-
-        statusCountLabel.setText(sb.toString());
-    }
-
-    // ======================== EVENT HANDLERS ========================
-
-    @FXML
-    private void handleUndo() {
-        if (!state.getManager().canUndo()) return;
-        state.getManager().undo();
-        saveAfterUndoRedo("Undo");
-    }
-
-    @FXML
-    private void handleRedo() {
-        if (!state.getManager().canRedo()) return;
-        state.getManager().redo();
-        saveAfterUndoRedo("Redo");
-    }
-
-    /**
-     * Undo/redo can touch both the ledger and per-occurrence overrides (e.g. undoing the
-     * delete of a recurring occurrence), so persist both. The view is refreshed even if the
-     * save fails — the in-memory state has already changed — and the failure is shown.
-     */
-    private void saveAfterUndoRedo(String action) {
-        try {
-            state.saveExpenses();
-            state.saveRecurringOverrides();
-        } catch (Exception ex) {
-            String why = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            showError(action + " Failed", action + " was applied, but saving your data failed.",
-                why + "\n\nYour changes are only in memory until a save succeeds.");
-        } finally {
-            refreshTable();
-        }
-    }
-
-    @FXML
-    private void handlePrevMonth() {
-        navigateMonth(-1);
-    }
-
-    @FXML
-    private void handleNextMonth() {
-        navigateMonth(1);
+        saveProblemLabel.setText(problem == null ? "" : problem);
+        Ui.show(saveProblemLabel, problem != null);
     }
 
     /**
@@ -468,53 +264,70 @@ public class MainController {
      * month), move to the most recent month that has some, so the Overview isn't empty.
      */
     private void showLatestMonthWithDataIfEmpty() {
-        YearMonth selected = state.getSelectedYearMonth();
-        YearMonth latest = null;
-        boolean selectedHasData = false;
         LocalDate today = LocalDate.now();
+        YearMonth latest = null;
         for (Expense e : state.getManager().getExpenses()) {
             if (e.getRecurringId() != null || e.getDate().isAfter(today)) continue;
             YearMonth ym = YearMonth.from(e.getDate());
-            if (ym.equals(selected)) selectedHasData = true;
+            if (ym.equals(state.getSelectedYearMonth())) return;
             if (latest == null || ym.isAfter(latest)) latest = ym;
         }
-        if (!selectedHasData && latest != null) showMonth(latest);
+        state.setSelectedYearMonth(latest);
     }
 
-    private void showMonth(YearMonth ym) {
-        if (!state.getYearList().contains(ym.getYear())) {
-            state.getYearList().add(ym.getYear());
-            FXCollections.sort(state.getYearList());
-        }
-        yearCombo.setValue(ym.getYear());
-        monthCombo.setValue(ym.getMonth());
+    // ======================== TOOLBAR ACTIONS ========================
+
+    @FXML
+    private void handleAdd() { TransactionDialog.add(state, actions); }
+
+    @FXML
+    private void handleUndo() {
+        if (!state.getManager().canUndo()) return;
+        List<ImportLog> history = new ArrayList<>(state.getImportLogs());
+        state.getManager().undo();
+        saveAfterUndoRedo("Undone", "Undo", history);
     }
 
     @FXML
-    private void handleThisMonth() {
-        int currentYear = LocalDate.now().getYear();
-        if (!state.getYearList().contains(currentYear)) {
-            state.getYearList().add(currentYear);
-            FXCollections.sort(state.getYearList());
-        }
-        yearCombo.setValue(currentYear);
-        monthCombo.setValue(Month.of(LocalDate.now().getMonthValue()));
+    private void handleRedo() {
+        if (!state.getManager().canRedo()) return;
+        List<ImportLog> history = new ArrayList<>(state.getImportLogs());
+        state.getManager().redo();
+        saveAfterUndoRedo("Redone", "Redo", history);
     }
 
-    private void navigateMonth(int offset) {
-        Integer year = yearCombo.getValue();
-        Month month = monthCombo.getValue();
-        if (year == null || month == null) {
-            handleThisMonth();
-            return;
+    /**
+     * Undo/redo can touch the ledger, per-occurrence overrides and the import history, so persist
+     * them all. The view is refreshed even if the save fails — the in-memory state has already
+     * changed — and the failure is shown.
+     */
+    private void saveAfterUndoRedo(String done, String action, List<ImportLog> historyBefore) {
+        try {
+            state.saveExpenses();
+            state.saveRecurringOverrides();
+            // Only when this step changed it (undoing or redoing an import).
+            if (!historyBefore.equals(state.getImportLogs())) {
+                state.getStorage().saveImportLogs(new ArrayList<>(state.getImportLogs()));
+            }
+            Toast.show(done);
+        } catch (Exception ex) {
+            String why = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            showError(action + " worked, but couldn't be saved",
+                why + "\n\nYour changes are only in memory until a save succeeds.");
+        } finally {
+            state.invalidateSpendCache();
+            refreshAll();
         }
-        YearMonth current = YearMonth.of(year, month).plusMonths(offset);
-        if (!state.getYearList().contains(current.getYear())) {
-            state.getYearList().add(current.getYear());
-            FXCollections.sort(state.getYearList());
-        }
-        yearCombo.setValue(current.getYear());
-        monthCombo.setValue(current.getMonth());
+    }
+
+    private void showError(String title, String content) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.initOwner(state.getStage());
+        alert.setTitle(title);
+        alert.setHeaderText(title);
+        alert.setContentText(content);
+        UIUtils.applyStylesheet(alert.getDialogPane());
+        alert.showAndWait();
     }
 
     // ======================== KEYBOARD SHORTCUTS ========================
@@ -522,7 +335,7 @@ public class MainController {
     /**
      * True when keyboard focus is somewhere the user types text: a text control, or an
      * editable ComboBox/DatePicker (whose focus owner is the combo itself, not its editor).
-     * Ctrl+Z/Y there must edit the text, not undo ledger changes.
+     * Undo/redo there must edit the text, not undo ledger changes.
      */
     static boolean isTextInput(Node focused) {
         for (Node n = focused; n != null; n = n.getParent()) {
@@ -534,63 +347,129 @@ public class MainController {
 
     public void setupKeyboardShortcuts(Scene scene) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (event.isControlDown() && event.isShiftDown() && event.getCode() == KeyCode.C) {
-                showCopyableViewContent();
-                event.consume();
-                return;
-            }
-            if (event.isControlDown()) {
-                Node focused = scene.getFocusOwner();
-                boolean inTextField = isTextInput(focused);
-
-                switch (event.getCode()) {
-                    case Z:
-                        if (!inTextField) { handleUndo(); event.consume(); }
-                        break;
-                    case Y:
-                        if (!inTextField) { handleRedo(); event.consume(); }
-                        break;
-                    case N:
-                        if (!"expenses".equals(state.getCurrentViewName())) {
-                            navExpenses.setSelected(true);
-                        }
-                        expensesController.focusAddForm();
-                        event.consume();
-                        break;
-                    case E:
-                        expensesController.handleExport();
-                        event.consume();
-                        break;
-                    case F:
-                        if (!"expenses".equals(state.getCurrentViewName())) {
-                            navExpenses.setSelected(true);
-                        }
-                        Platform.runLater(() -> expensesController.focusSearch());
-                        event.consume();
-                        break;
-                    case SLASH:
-                        showKeyboardShortcuts();
-                        event.consume();
-                        break;
-                    default:
-                        break;
-                }
-            }
-            if (event.getCode() == KeyCode.F1) {
-                showKeyboardShortcuts();
-                event.consume();
-            }
-            if (event.isAltDown()) {
-                switch (event.getCode()) {
-                    case LEFT: handlePrevMonth(); event.consume(); break;
-                    case RIGHT: handleNextMonth(); event.consume(); break;
-                    default: break;
-                }
-            }
+            boolean handled = event.getCode() == KeyCode.F1 ? run(this::handleShowShortcuts)
+                : event.isShortcutDown() ? handleCommandKey(event, isTextInput(scene.getFocusOwner()))
+                : event.isAltDown() && !isTextInput(scene.getFocusOwner()) && handleAltKey(event);
+            if (handled) event.consume();
         });
     }
 
+    private static boolean run(Runnable action) {
+        action.run();
+        return true;
+    }
+
+    private boolean handleCommandKey(KeyEvent event, boolean typing) {
+        if (event.isShiftDown() && event.getCode() == KeyCode.C) return run(this::showCopyableViewContent);
+        switch (event.getCode()) {
+            case Z: return !typing && run(event.isShiftDown() ? this::handleRedo : this::handleUndo);
+            case Y: return !typing && run(this::handleRedo);
+            case N: return run(this::handleAdd);
+            case E: return run(expensesController::handleExport);
+            case F:
+                navExpenses.setSelected(true);
+                return run(() -> Platform.runLater(expensesController::focusSearch));
+            case SLASH: return run(this::handleShowShortcuts);
+            case COMMA: return run(() -> navSettings.setSelected(true));
+            default:
+                // 1–7 open the screens in sidebar order.
+                int n = event.getCode().isDigitKey() ? event.getCode().getName().charAt(0) - '1' : -1;
+                return n >= 0 && n < views.size() - 1 && run(() -> views.get(n).nav.setSelected(true));
+        }
+    }
+
+    private boolean handleAltKey(KeyEvent event) {
+        if (!current.monthly) return false;
+        return switch (event.getCode()) {
+            case LEFT -> run(() -> periodPicker.step(-1));
+            case RIGHT -> run(() -> periodPicker.step(1));
+            default -> false;
+        };
+    }
+
+    @FXML
+    private void handleShowShortcuts() {
+        String[][] shortcuts = {
+            {Shortcuts.command("N"), "Add a transaction"},
+            {Shortcuts.command("F"), "Search transactions"},
+            {Shortcuts.command("Z") + "   " + Shortcuts.redo(), "Undo / redo"},
+            {Shortcuts.alt("←") + "   " + Shortcuts.alt("→"), "Previous / next month"},
+            {Shortcuts.command("1") + " – " + Shortcuts.command("7"), "Open a screen, in sidebar order"},
+            {Shortcuts.command(","), "Settings"},
+            {Shortcuts.command("E"), "Export to Excel"},
+            {Shortcuts.commandShift("C"), "Copy what's on this screen as text"},
+            {"Enter", "Edit the selected transaction"},
+            {Shortcuts.MAC ? "⌫" : "Delete", "Delete the selected transactions"},
+            {"F1", "This list"},
+        };
+        GridPane grid = new GridPane();
+        grid.setHgap(28);
+        grid.setVgap(12);
+        for (int i = 0; i < shortcuts.length; i++) {
+            grid.addRow(i, Ui.label(shortcuts[i][0], "key-hint"), Ui.label(shortcuts[i][1]));
+        }
+        grid.setAlignment(Pos.CENTER_LEFT);
+        showPanel("Keyboard shortcuts", grid);
+    }
+
+    /** A read-only dialog with just a Close button. */
+    private void showPanel(String title, Node content) {
+        Alert dialog = new Alert(Alert.AlertType.NONE, null, ButtonType.CLOSE);
+        dialog.initOwner(state.getStage());
+        dialog.setTitle(title);
+        dialog.setHeaderText(title);
+        dialog.getDialogPane().setContent(content);
+        UIUtils.applyStylesheet(dialog.getDialogPane());
+        dialog.showAndWait();
+    }
+
+    private void showCopyableViewContent() {
+        String symbol = state.getCurrencySymbol();
+        String text = switch (current.name) {
+            case "dashboard" -> dashboardController.getSummaryText();
+            case "expenses" -> table("Date\tDescription\tCategory\tAmount", expensesController.getTableItems(),
+                e -> String.join("\t", e.getDate().toString(), Objects.toString(e.getDescription(), ""), e.getCategory(),
+                    UIUtils.fmt(e.getAmount(), symbol)));
+            case "recurring" -> table("Description\tCategory\tAmount\tRepeats\tStarts\tEnds", state.getRecurringList(),
+                r -> String.join("\t", Objects.toString(r.getDescription(), ""), r.getCategory(),
+                    UIUtils.fmt(r.getAmount(), symbol), r.getFrequency().toString(), r.getDate().toString(),
+                    Objects.toString(r.getEndDate(), "")));
+            default -> null;
+        };
+        if (text == null) {
+            Toast.show("There's nothing to copy as text on this screen");
+            return;
+        }
+        TextArea area = new TextArea(text);
+        area.setEditable(false);
+        area.getStyleClass().add("import-preview");
+        area.setPrefSize(700, 450);
+        Platform.runLater(() -> {
+            area.requestFocus();
+            area.selectAll();
+        });
+        showPanel("Copy as text", area);
+    }
+
+    private static <T> String table(String header, List<T> rows, Function<T, String> line) {
+        return header + "\n" + rows.stream().map(line).collect(Collectors.joining("\n"));
+    }
+
     // ======================== UI STATE PERSISTENCE ========================
+
+    private void trackWindow(Stage stage) {
+        // Track floating (non-maximized) bounds so a session closed while maximized still
+        // restores to a usable size rather than snapping to the default.
+        stage.widthProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatW = nv.doubleValue(); });
+        stage.heightProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatH = nv.doubleValue(); });
+        stage.xProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatX = nv.doubleValue(); });
+        stage.yProperty().addListener((o, ov, nv) -> { if (!stage.isMaximized()) lastFloatY = nv.doubleValue(); });
+
+        // Restore window size/position once the stage is shown (after the scene sizes it)
+        Map<String, String> savedState = state.getStorage().loadUIState();
+        stage.setOnShown(e -> applyWindowGeometry(savedState));
+        stage.setOnCloseRequest(e -> saveUIState());
+    }
 
     private void saveUIState() {
         try {
@@ -599,13 +478,6 @@ public class MainController {
             uiState.put("analyticsTab", String.valueOf(analyticsController.getSelectedTabIndex()));
             uiState.put("chartPeriod", state.getChartPeriod());
             uiState.put("expenseSort", expensesController.getSortState());
-            if (state.getSelectedYear() != null) {
-                uiState.put("selectedYear", String.valueOf(state.getSelectedYear()));
-            }
-            if (state.getSelectedMonth() != null) {
-                uiState.put("selectedMonth", state.getSelectedMonth().name());
-            }
-            Stage stage = state.getStage();
             // Persist the last floating bounds (not the maximized ones) so un-maximizing
             // after a restore lands on a real size.
             if (!Double.isNaN(lastFloatW) && !Double.isNaN(lastFloatH)) {
@@ -616,55 +488,25 @@ public class MainController {
                 uiState.put("winX", String.valueOf((int) lastFloatX));
                 uiState.put("winY", String.valueOf((int) lastFloatY));
             }
-            uiState.put("winMaximized", String.valueOf(stage != null && stage.isMaximized()));
+            uiState.put("winMaximized", String.valueOf(state.getStage() != null && state.getStage().isMaximized()));
             state.getStorage().saveUIState(uiState);
         } catch (IOException e) {
             System.err.println("Error saving UI state: " + e.getMessage());
         }
     }
 
+    /** Back to the screen the user left. The month isn't restored: the app opens on the latest one. */
     private void restoreUIState() {
         Map<String, String> uiState = state.getStorage().loadUIState();
-        if (uiState.isEmpty()) return;
-
-        if (uiState.containsKey("activeView")) {
-            switch (uiState.get("activeView")) {
-                case "expenses" -> navExpenses.setSelected(true);
-                case "recurring" -> navRecurring.setSelected(true);
-                case "import" -> navImport.setSelected(true);
-                case "analytics" -> navAnalytics.setSelected(true);
-                case "debts" -> navDebts.setSelected(true);
-                case "settings" -> navSettings.setSelected(true);
-                default -> navDashboard.setSelected(true);
-            }
-        }
-
+        String open = uiState.getOrDefault("activeView", "dashboard");
+        views.stream().filter(v -> v.name.equals(open)).findFirst().ifPresent(v -> v.nav.setSelected(true));
         if (uiState.containsKey("analyticsTab")) {
             try {
                 analyticsController.selectTab(Integer.parseInt(uiState.get("analyticsTab")));
-            } catch (NumberFormatException e) { /* ignore */ }
+            } catch (NumberFormatException e) { /* stale value */ }
         }
-
-        if (uiState.containsKey("chartPeriod")) {
-            state.setChartPeriod(uiState.get("chartPeriod"));
-        }
-
-        if (uiState.containsKey("expenseSort")) {
-            expensesController.applySortState(uiState.get("expenseSort"));
-        }
-
-        if (uiState.containsKey("selectedYear")) {
-            try {
-                Integer yr = Integer.valueOf(uiState.get("selectedYear"));
-                if (yearCombo.getItems().contains(yr)) yearCombo.setValue(yr);
-            } catch (NumberFormatException ignored) { /* stale value */ }
-        }
-
-        if (uiState.containsKey("selectedMonth")) {
-            try {
-                monthCombo.setValue(Month.valueOf(uiState.get("selectedMonth")));
-            } catch (IllegalArgumentException ignored) { /* stale value */ }
-        }
+        if (uiState.containsKey("chartPeriod")) state.setChartPeriod(uiState.get("chartPeriod"));
+        expensesController.applySortState(uiState.get("expenseSort"));
     }
 
     /**
@@ -710,115 +552,41 @@ public class MainController {
 
     // ======================== PROFILES ========================
 
-    private void switchToProfile(String profileName) {
-        switchToProfile(profileName, true);
+    private void updateProfileMenu() {
+        ProfileManager profiles = state.getProfileManager();
+        String active = profiles.getActiveProfile();
+        List<String> names = profiles.listProfiles();
+        profileMenu.setText(active);
+        profileMenu.getItems().clear();
+        ToggleGroup group = new ToggleGroup();
+        for (String name : names) {
+            RadioMenuItem item = new RadioMenuItem(name);
+            item.setToggleGroup(group);
+            item.setSelected(name.equals(active));
+            item.setOnAction(e -> { if (!name.equals(profiles.getActiveProfile())) switchToProfile(name, true); });
+            profileMenu.getItems().add(item);
+        }
+        MenuItem delete = menuItem("Delete “" + active + "”…", this::deleteProfile);
+        delete.setDisable(names.size() <= 1);
+        profileMenu.getItems().addAll(new SeparatorMenuItem(), menuItem("New profile…", this::createProfile),
+            menuItem("Rename “" + active + "”…", this::renameProfile), delete);
     }
 
-    /** @param keepCurrentUi save the current profile's view/month/sort first (not when it was just deleted) */
+    private static MenuItem menuItem(String text, Runnable action) {
+        MenuItem item = new MenuItem(text);
+        item.setOnAction(e -> action.run());
+        return item;
+    }
+
+    /** @param keepCurrentUi save the current profile's screen and sort first (not when it was just deleted) */
     private void switchToProfile(String profileName, boolean keepCurrentUi) {
         if (keepCurrentUi) saveUIState();
+        Toast.clear();
         state.clearLastSaveError();
-
         state.setStorage(new FileStorage(state.getProfileManager().getProfileDir(profileName)));
         state.setManager(new ExpenseManager());
-
-        try {
-            List<String> newCats = state.getStorage().loadCategories();
-            if (newCats.isEmpty()) {
-                newCats = List.of("Food", "Transport", "Entertainment", "Utilities", "Other");
-            }
-            state.getCategories().setAll(newCats);
-        } catch (Exception e) {
-            state.getCategories().setAll("Food", "Transport", "Entertainment", "Utilities", "Other");
-        }
-
-        state.getStorage().migrateFromExcelIfNeeded();
-
-        try {
-            state.getManager().setOverrides(state.getStorage().loadRecurringOverrides());
-        } catch (Exception e) {
-            System.err.println("Error loading recurring overrides for profile " + profileName + ": " + e.getMessage());
-        }
-
-        try {
-            state.getManager().loadExpenses(state.getStorage().loadExpenses());
-            if (state.getStorage().hadLegacyRecurringOnLoad()) {
-                // Upgrade path: persist minted series ids so overrides keyed to them survive.
-                state.getStorage().saveExpenses(state.getManager().getExpensesForSave());
-            }
-        } catch (Exception e) {
-            System.err.println("Error loading expenses for profile " + profileName + ": " + e.getMessage());
-        }
-
-        state.getIncomes().clear();
-        try {
-            state.getIncomes().putAll(state.getStorage().loadIncomes());
-        } catch (Exception e) {
-            System.err.println("Error loading incomes for profile " + profileName + ": " + e.getMessage());
-        }
-
-        try {
-            state.setBudgets(state.getStorage().loadBudgets());
-        } catch (Exception e) {
-            state.setBudgets(new HashMap<>());
-        }
-
-        CategorizationRules rules = new CategorizationRules();
-        try {
-            rules.loadFrom(state.getStorage().loadCategorizationRules());
-        } catch (Exception e) {
-            System.err.println("Error loading rules for profile " + profileName + ": " + e.getMessage());
-        }
-        state.setCategorizationRules(rules);
-
-        try {
-            state.getImportLogs().setAll(state.getStorage().loadImportLogs());
-        } catch (Exception e) {
-            state.getImportLogs().clear();
-        }
-
-        try {
-            state.getTags().setAll(state.getStorage().loadTags());
-        } catch (Exception e) {
-            state.getTags().clear();
-        }
-
-        try {
-            state.getSavingsGoals().setAll(state.getStorage().loadGoals());
-            state.getGoalContributions().setAll(state.getStorage().loadGoalContributions());
-        } catch (Exception e) {
-            state.getSavingsGoals().clear();
-            state.getGoalContributions().clear();
-        }
-
-        try {
-            state.getDismissedAnomalyKeys().clear();
-            state.getDismissedAnomalyKeys().addAll(state.getStorage().loadDismissedAnomalies());
-        } catch (Exception e) {
-            state.getDismissedAnomalyKeys().clear();
-        }
-
-        // Load exchange rates
-        try {
-            String baseCurr = state.getStorage().loadBaseCurrency();
-            state.getCurrencyManager().setBaseCurrency(baseCurr);
-            state.getCurrencyManager().setExchangeRates(state.getStorage().loadExchangeRates());
-        } catch (Exception e) {
-            System.err.println("Error loading exchange rates: " + e.getMessage());
-        }
-
-        // Load debts
-        try {
-            state.getDebts().setAll(state.getStorage().loadDebts());
-            state.getDebtPayments().setAll(state.getStorage().loadDebtPayments());
-        } catch (Exception e) {
-            state.getDebts().clear();
-            state.getDebtPayments().clear();
-        }
-
-        String baseCurr = state.getCurrencyManager().getBaseCurrency();
-        state.setCurrencySymbol(CurrencyManager.getSymbol(baseCurr));
-        state.setRecurringIncome(state.getStorage().loadRecurringIncome());
+        loadLedger(profileName);
+        state.loadProfileData();
 
         // Persist the switch first: the Import screen loads the active profile's import history.
         try {
@@ -827,23 +595,47 @@ public class MainController {
             System.err.println("Error saving active profile: " + e.getMessage());
         }
 
-        // Re-init sub-controllers with updated state
-        dashboardController.init(state);
-        expensesController.init(state);
-        recurringController.init(state);
-        importTabController.init(state);
-        analyticsController.init(state);
-        debtsTabController.init(state);
-        settingsController.init(state);
-        settingsController.refresh();
-
+        initScreens();
         state.getStage().setTitle("Expense Tracker - " + profileName);
         state.setProjectionsNeedUpdate(true);
-
-        refreshTable();
+        updateProfileMenu();
+        state.setSelectedYearMonth(YearMonth.now());
+        refreshAll();
         restoreUIState();
-
+        showLatestMonthWithDataIfEmpty();
         showLoadWarningsIfAny();
+    }
+
+    private void loadLedger(String profileName) {
+        FileStorage storage = state.getStorage();
+        ExpenseManager manager = state.getManager();
+        List<String> categories = List.of();
+        try {
+            categories = storage.loadCategories();
+        } catch (Exception e) {
+            System.err.println("Error loading categories for profile " + profileName + ": " + e.getMessage());
+        }
+        state.getCategories().setAll(!categories.isEmpty() ? categories
+            : List.of("Food", "Transport", "Entertainment", "Utilities", "Other"));
+        storage.migrateFromExcelIfNeeded();
+        try {
+            manager.setOverrides(storage.loadRecurringOverrides());
+        } catch (Exception e) {
+            System.err.println("Error loading recurring overrides for profile " + profileName + ": " + e.getMessage());
+        }
+        try {
+            manager.loadExpenses(storage.loadExpenses());
+            // Upgrade path: persist minted series ids so overrides keyed to them survive.
+            if (storage.hadLegacyRecurringOnLoad()) storage.saveExpenses(manager.getExpensesForSave());
+        } catch (Exception e) {
+            System.err.println("Error loading expenses for profile " + profileName + ": " + e.getMessage());
+        }
+        state.getIncomes().clear();
+        try {
+            state.getIncomes().putAll(storage.loadIncomes());
+        } catch (Exception e) {
+            System.err.println("Error loading incomes for profile " + profileName + ": " + e.getMessage());
+        }
     }
 
     private void showLoadWarningsIfAny() {
@@ -870,214 +662,58 @@ public class MainController {
         alert.showAndWait();
     }
 
-    @FXML
-    private void handleCreateProfile() {
-        TextInputDialog dialog = new TextInputDialog();
-        dialog.setTitle("New Profile");
-        dialog.setHeaderText("Create a new profile");
-        dialog.setContentText("Profile name:");
-        dialog.initOwner(state.getStage());
-        UIUtils.applyStylesheet(dialog.getDialogPane());
-        dialog.showAndWait().ifPresent(name -> {
-            String trimmed = name.trim();
-            if (trimmed.isEmpty()) return;
-            if (state.getProfileManager().createProfile(trimmed)) {
-                showProfileInCombo(trimmed);
-                switchToProfile(trimmed);
-            } else {
-                showError("New Profile", "Could not create profile \"" + trimmed + "\".",
-                    "The name may already be in use or contain invalid characters.");
-            }
+    private void createProfile() {
+        askProfileName("New profile", "Create", "", name -> {
+            if (!state.getProfileManager().createProfile(name)) return NAME_PROBLEM;
+            switchToProfile(name, true);
+            return null;
         });
     }
 
-    @FXML
-    private void handleRenameProfile() {
-        String current = profileCombo.getValue();
-        if (current == null) return;
-        TextInputDialog dialog = new TextInputDialog(current);
-        dialog.setTitle("Rename Profile");
-        dialog.setHeaderText("Rename profile: " + current);
-        dialog.setContentText("New name:");
-        dialog.initOwner(state.getStage());
-        UIUtils.applyStylesheet(dialog.getDialogPane());
-        dialog.showAndWait().ifPresent(name -> {
-            String trimmed = name.trim();
-            if (trimmed.isEmpty() || trimmed.equals(current)) return;
-            boolean renamingActive = current.equals(state.getProfileManager().getActiveProfile());
-            // Persist UI state while storage still points at the existing folder.
-            if (renamingActive) saveUIState();
-            if (state.getProfileManager().renameProfile(current, trimmed)) {
-                // The old folder no longer exists: rebind storage before anything can save
-                // (otherwise saves fail or recreate a ghost profile under the old name), then
-                // reload through the normal switch path so the import registry etc. follow.
-                if (renamingActive) {
-                    state.setStorage(new FileStorage(state.getProfileManager().getProfileDir(trimmed)));
-                    showProfileInCombo(trimmed);
-                    switchToProfile(trimmed);
-                } else {
-                    showProfileInCombo(state.getProfileManager().getActiveProfile());
-                }
-            } else {
-                showError("Rename Profile", "Could not rename profile \"" + current + "\" to \"" + trimmed + "\".",
-                    "The name may already be in use, contain invalid characters, or the folder may be open in another program.");
-            }
+    private void renameProfile() {
+        String old = state.getProfileManager().getActiveProfile();
+        askProfileName("Rename profile", "Rename", old, name -> {
+            if (name.equals(old)) return null;
+            saveUIState(); // while storage still points at the existing folder
+            if (!state.getProfileManager().renameProfile(old, name)) return NAME_PROBLEM;
+            // The old folder no longer exists: rebind storage before anything can save (otherwise
+            // saves fail or recreate a ghost profile under the old name), then reload through the
+            // normal switch path so the import registry etc. follow.
+            state.setStorage(new FileStorage(state.getProfileManager().getProfileDir(name)));
+            switchToProfile(name, true);
+            return null;
         });
     }
 
-    /** Reloads the profile list and selects {@code name} without triggering the combo's own switch. */
-    private void showProfileInCombo(String name) {
-        updatingProfileCombo = true;
-        try {
-            profileCombo.getItems().setAll(state.getProfileManager().listProfiles());
-            profileCombo.setValue(name);
-        } finally {
-            updatingProfileCombo = false;
+    private static final String NAME_PROBLEM =
+        "That name can't be used. It may already exist, contain / or \\, or be open in another program.";
+
+    /** @param use does something with the name; returns what's wrong, or null when it worked */
+    private void askProfileName(String title, String action, String initial, Function<String, String> use) {
+        TextField name = new TextField(initial);
+        new FormDialog(state.getStage(), title, action)
+            .note("Each profile keeps its own transactions, budgets and settings.")
+            .add(FormDialog.field("Name", name))
+            .onSubmit(() -> name.getText().isBlank() ? "Give the profile a name." : use.apply(name.getText().trim()))
+            .show(name);
+    }
+
+    private void deleteProfile() {
+        ProfileManager profiles = state.getProfileManager();
+        String doomed = profiles.getActiveProfile();
+        if (!UIUtils.confirm(state.getStage(), "Delete “" + doomed + "”?",
+            "All its transactions, budgets and settings are permanently deleted. This can't be undone.",
+            "Delete profile")) return;
+        String next = profiles.listProfiles().stream()
+            .filter(p -> !p.equals(doomed)).findFirst().orElse(ProfileManager.DEFAULT_PROFILE);
+        if (profiles.deleteProfile(doomed)) {
+            // Don't let the switch write UI state back into the deleted folder.
+            state.setStorage(new FileStorage(profiles.getProfileDir(next)));
+            switchToProfile(next, false);
+        } else {
+            showError("“" + doomed + "” could not be fully deleted",
+                "Some files may be open in another program. The data still loaded here is kept and will be "
+                    + "saved again on your next change. Folder: " + profiles.getProfileDir(doomed));
         }
-    }
-
-    private void showError(String title, String header, String content) {
-        Alert alert = new Alert(Alert.AlertType.ERROR);
-        alert.initOwner(state.getStage());
-        alert.setTitle(title);
-        alert.setHeaderText(header);
-        alert.setContentText(content);
-        UIUtils.applyStylesheet(alert.getDialogPane());
-        alert.showAndWait();
-    }
-
-    @FXML
-    private void handleDeleteProfile() {
-        String current = profileCombo.getValue();
-        if (current == null) return;
-        if (state.getProfileManager().listProfiles().size() <= 1) return;
-        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-        confirm.setTitle("Delete Profile");
-        confirm.setHeaderText("Delete profile: " + current + "?");
-        confirm.setContentText("All data in this profile will be permanently deleted.");
-        confirm.initOwner(state.getStage());
-        UIUtils.applyStylesheet(confirm.getDialogPane());
-        confirm.showAndWait().ifPresent(result -> {
-            if (result == ButtonType.OK) {
-                String switchTo = state.getProfileManager().listProfiles().stream()
-                    .filter(p -> !p.equals(current)).findFirst().orElse(ProfileManager.DEFAULT_PROFILE);
-                if (state.getProfileManager().deleteProfile(current)) {
-                    // Don't let the switch write UI state back into the deleted folder.
-                    state.setStorage(new FileStorage(state.getProfileManager().getProfileDir(switchTo)));
-                    showProfileInCombo(switchTo);
-                    switchToProfile(switchTo, false);
-                } else {
-                    showError("Delete Profile", "Profile \"" + current + "\" could not be fully deleted.",
-                        "Some files may be open in another program. The data still loaded here is kept and will be "
-                            + "saved again on your next change. Folder: "
-                            + state.getProfileManager().getProfileDir(current));
-                }
-            }
-        });
-    }
-
-    // ======================== SHORTCUTS DIALOG ========================
-
-    @FXML
-    private void handleShowShortcuts() {
-        showKeyboardShortcuts();
-    }
-
-    private void showKeyboardShortcuts() {
-        Alert help = new Alert(Alert.AlertType.INFORMATION);
-        help.initOwner(state.getStage());
-        help.setTitle("Keyboard Shortcuts");
-        help.setHeaderText("Keyboard Shortcuts");
-        help.getDialogPane().getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-
-        VBox content = new VBox(12);
-        content.setPadding(new javafx.geometry.Insets(8));
-
-        String[][] shortcuts = {
-            {"Ctrl+N", "Add new expense"},
-            {"Ctrl+F", "Search expenses"},
-            {"Ctrl+E", "Export to Excel"},
-            {"Ctrl+Z", "Undo"},
-            {"Ctrl+Y", "Redo"},
-            {"Ctrl+Shift+C", "Copy all view content (selectable)"},
-            {"Ctrl+/  or  F1", "Show this help"},
-            {"Alt+Left", "Previous month"},
-            {"Alt+Right", "Next month"},
-            {"Delete", "Delete selected item"},
-            {"Enter", "Submit form / Confirm edit"},
-            {"Escape", "Cancel inline edit"},
-            {"Double-click", "Edit a cell in the table"},
-            {"Right-click", "Context menu (mark as income, exclude, etc.)"},
-        };
-
-        for (String[] shortcut : shortcuts) {
-            HBox row = new HBox(12);
-            row.setAlignment(Pos.CENTER_LEFT);
-            Label key = new Label(shortcut[0]);
-            key.setMinWidth(160);
-            key.setStyle("-fx-font-weight: bold; -fx-text-fill: #5C6BC0; -fx-font-family: monospace; -fx-font-size: 13px;");
-            Label desc = new Label(shortcut[1]);
-            desc.setStyle("-fx-text-fill: #E0E0E0; -fx-font-size: 13px;");
-            row.getChildren().addAll(key, desc);
-            content.getChildren().add(row);
-        }
-
-        help.getDialogPane().setContent(content);
-        help.getDialogPane().setPrefWidth(450);
-        help.showAndWait();
-    }
-
-    private void showCopyableViewContent() {
-        StringBuilder sb = new StringBuilder();
-
-        switch (state.getCurrentViewName()) {
-            case "dashboard" -> {
-                sb.append("=== Overview ===\n\n");
-                sb.append(dashboardController.getSummaryText());
-            }
-            case "expenses" -> {
-                sb.append("=== Expenses ===\n\n");
-                sb.append("Amount\tCategory\tDate\tDescription\n");
-                sb.append("------\t--------\t----\t-----------\n");
-                for (Expense e : expensesController.getTableItems()) {
-                    sb.append(String.format("%s\t%s\t%s\t%s\n",
-                        UIUtils.fmt(e.getAmount(), state.getCurrencySymbol()), e.getCategory(),
-                        e.getDate().format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy")),
-                        e.getDescription() != null ? e.getDescription() : ""));
-                }
-                sb.append(String.format("\n%d expenses shown\n", expensesController.getTableItems().size()));
-            }
-            case "recurring" -> {
-                sb.append("=== Recurring Expenses ===\n\n");
-                sb.append("Amount\tCategory\tStart Date\tDescription\tFrequency\tEnd Date\n");
-                for (RecurringExpense r : state.getRecurringList()) {
-                    sb.append(String.format("%s\t%s\t%s\t%s\t%s\t%s\n",
-                        UIUtils.fmt(r.getAmount(), state.getCurrencySymbol()), r.getCategory(), r.getDate(),
-                        r.getDescription(), r.getFrequency(),
-                        r.getEndDate() != null ? r.getEndDate() : "None"));
-                }
-            }
-            default -> {
-                sb.append("=== ").append(state.getCurrentViewName()).append(" ===\n\n");
-                sb.append("Use Ctrl+C on a selected row to copy it.\n");
-            }
-        }
-
-        TextArea textArea = new TextArea(sb.toString());
-        textArea.setEditable(false);
-        textArea.setWrapText(false);
-        textArea.setStyle("-fx-font-family: monospace; -fx-font-size: 13px; -fx-control-inner-background: #2A2A2A; -fx-text-fill: #E0E0E0;");
-        textArea.setPrefHeight(450);
-        textArea.setPrefWidth(700);
-        textArea.selectAll();
-
-        Alert dialog = new Alert(Alert.AlertType.NONE);
-        dialog.initOwner(state.getStage());
-        dialog.setTitle("View Content — Select & Copy");
-        dialog.setHeaderText("All text is selectable. Press Ctrl+A then Ctrl+C to copy everything.");
-        dialog.getDialogPane().setContent(textArea);
-        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
-        dialog.getDialogPane().getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-        dialog.showAndWait();
     }
 }

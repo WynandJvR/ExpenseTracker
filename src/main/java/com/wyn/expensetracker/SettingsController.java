@@ -4,9 +4,7 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.fxml.FXML;
-import javafx.geometry.Pos;
 import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -15,12 +13,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/**
- * Settings view: app-wide configuration that's set rarely (base currency) plus a full
- * category manager (add / rename / delete-with-reassign). Workflow-contextual editing
- * (auto-categorization rules, inline category quick-add) stays where it's used.
- */
+/** The Settings screen: base currency, exchange rates and the list of categories. */
 public class SettingsController {
+
+    private static final java.util.Set<String> BUILT_IN = java.util.Set.of(TransactionClassifier.TRANSFERS,
+        TransactionClassifier.INCOME, TransactionClassifier.UNCATEGORIZED);
 
     @FXML private ComboBox<String> currencyCombo;
 
@@ -29,7 +26,7 @@ public class SettingsController {
     @FXML private TableColumn<CategoryStat, String> catCountColumn;
     @FXML private Button renameCategoryButton;
     @FXML private Button deleteCategoryButton;
-    @FXML private Label categoryErrorLabel;
+    @FXML private Label messageLabel;
 
     private SharedState state;
     private boolean initialized = false;
@@ -40,6 +37,7 @@ public class SettingsController {
         this.state = state;
         if (initialized) return;
         initialized = true;
+        Ui.hideWhenEmpty(messageLabel);
         setupCurrency();
         setupCategories();
     }
@@ -230,17 +228,11 @@ public class SettingsController {
         catCountColumn.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().usageText()));
         categoryTable.setItems(categoryStats);
 
-        VBox empty = new VBox(6);
-        empty.setAlignment(Pos.CENTER);
-        Label msg = new Label("No categories yet.");
-        msg.getStyleClass().add("empty-state-label");
-        Label hint = new Label("Add one below, or they'll be created as you enter expenses.");
-        hint.getStyleClass().add("empty-state-hint");
-        empty.getChildren().addAll(msg, hint);
-        categoryTable.setPlaceholder(empty);
+        categoryTable.setPlaceholder(Ui.emptyState("No categories yet", "They're created as you import and add transactions."));
 
         categoryTable.getSelectionModel().selectedItemProperty().addListener((obs, oldSel, newSel) -> {
-            boolean selected = newSel != null;
+            // The app sorts imports into these itself; without them transfers and income would be miscounted.
+            boolean selected = newSel != null && !BUILT_IN.contains(newSel.name());
             renameCategoryButton.setDisable(!selected);
             deleteCategoryButton.setDisable(!selected);
         });
@@ -261,147 +253,140 @@ public class SettingsController {
 
     @FXML
     private void handleAddCategory() {
-        TextInputDialog dialog = new TextInputDialog();
-        dialog.initOwner(state.getStage());
-        dialog.setTitle("Add Category");
-        dialog.setHeaderText("Create a new category");
-        dialog.setContentText("Name:");
-        UIUtils.applyStylesheet(dialog.getDialogPane());
-        dialog.showAndWait().ifPresent(name -> {
-            String trimmed = name.trim();
-            if (trimmed.isEmpty()) { showMsg("Category name cannot be empty", true); return; }
-            if (trimmed.length() > ExpenseManager.MAX_CATEGORY_LENGTH) { showMsg("Category name is too long (max " + ExpenseManager.MAX_CATEGORY_LENGTH + " characters)", true); return; }
-            if (state.getCategories().contains(trimmed)) { showMsg("A category named \"" + trimmed + "\" already exists", true); return; }
-            state.getCategories().add(trimmed);
-            try {
-                state.getStorage().saveCategories(state.getCategories());
-            } catch (Exception ex) {
-                state.getCategories().remove(trimmed);
-                showMsg("Failed to save: " + ex.getMessage(), true);
-                return;
-            }
-            refreshCategoryStats();
-            showMsg("Added category \"" + trimmed + "\"", false);
-        });
+        TextField name = new TextField();
+        new FormDialog(state.getStage(), "Add category", "Add")
+            .add(FormDialog.field("Name", name))
+            .onSubmit(() -> {
+                String category = name.getText().trim();
+                String problem = nameProblem(category);
+                if (problem != null) return problem;
+                state.getCategories().add(category);
+                try {
+                    state.getStorage().saveCategories(state.getCategories());
+                } catch (Exception ex) {
+                    state.getCategories().remove(category);
+                    return "Couldn't save: " + ex.getMessage();
+                }
+                refreshCategoryStats();
+                Toast.show("Added " + category);
+                return null;
+            })
+            .show(name);
+    }
+
+    private String nameProblem(String category) {
+        if (category.isEmpty()) return "Type a name.";
+        if (category.length() > ExpenseManager.MAX_CATEGORY_LENGTH) {
+            return "Use at most " + ExpenseManager.MAX_CATEGORY_LENGTH + " characters.";
+        }
+        return state.getCategories().contains(category) ? "You already have a category called " + category + "." : null;
     }
 
     @FXML
     private void handleRenameCategory() {
         CategoryStat selected = categoryTable.getSelectionModel().getSelectedItem();
         if (selected == null) return;
-        String oldCat = selected.name();
-
-        TextInputDialog dialog = new TextInputDialog(oldCat);
-        dialog.initOwner(state.getStage());
-        dialog.setTitle("Rename Category");
-        dialog.setHeaderText("Rename \"" + oldCat + "\"");
-        dialog.setContentText("New name:");
-        UIUtils.applyStylesheet(dialog.getDialogPane());
-        dialog.showAndWait().ifPresent(name -> {
-            String newCat = name.trim();
-            if (newCat.isEmpty()) { showMsg("Category name cannot be empty", true); return; }
-            if (newCat.equals(oldCat)) return;
-            if (state.getCategories().contains(newCat)) {
-                showMsg("\"" + newCat + "\" already exists — use Delete to merge into it instead", true);
-                return;
-            }
-            int n = reassignPersist(oldCat, newCat, () -> {
-                ObservableList<String> cats = state.getCategories();
-                int idx = cats.indexOf(oldCat);
-                if (idx >= 0) cats.set(idx, newCat); else cats.add(newCat);
-            });
-            if (n >= 0) {
-                showMsg("Renamed \"" + oldCat + "\" to \"" + newCat + "\" (" + n + " expense" + (n == 1 ? "" : "s") + " updated)", false);
-            }
-        });
+        String oldName = selected.name();
+        TextField name = new TextField(oldName);
+        new FormDialog(state.getStage(), "Rename " + oldName, "Rename")
+            .add(FormDialog.field("Name", name))
+            .onSubmit(() -> {
+                String newName = name.getText().trim();
+                if (newName.equals(oldName)) return null;
+                String problem = nameProblem(newName);
+                if (problem != null) {
+                    return state.getCategories().contains(newName) ? problem + " To combine them, delete " + oldName
+                        + " and move its transactions there." : problem;
+                }
+                problem = reassign(oldName, newName, () -> {
+                    ObservableList<String> categories = state.getCategories();
+                    int i = categories.indexOf(oldName);
+                    if (i >= 0) categories.set(i, newName); else categories.add(newName);
+                });
+                if (problem == null) Toast.show("Renamed to " + newName);
+                return problem;
+            })
+            .show(name);
     }
 
     @FXML
     private void handleDeleteCategory() {
         CategoryStat selected = categoryTable.getSelectionModel().getSelectedItem();
         if (selected == null) return;
-        String cat = selected.name();
-        long count = selected.count();
-
-        if (count == 0) {
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-            confirm.initOwner(state.getStage());
-            confirm.setTitle("Delete Category");
-            confirm.setHeaderText("Delete \"" + cat + "\"?");
-            confirm.setContentText("This category isn't used by any expenses.");
-            UIUtils.applyStylesheet(confirm.getDialogPane());
-            confirm.showAndWait().ifPresent(result -> {
-                if (result != ButtonType.OK) return;
-                List<String> catsSnapshot = new ArrayList<>(state.getCategories());
-                Map<String, Double> budgetSnapshot = new HashMap<>(state.getBudgets());
-                state.getCategories().remove(cat);
-                state.getBudgets().remove(cat);
-                if (persistAll()) {
-                    state.requestRefresh();
-                    showMsg("Deleted category \"" + cat + "\"", false);
-                } else {
-                    state.getCategories().setAll(catsSnapshot);
-                    state.getBudgets().clear();
-                    state.getBudgets().putAll(budgetSnapshot);
-                }
-            });
+        String category = selected.name();
+        FormDialog form = new FormDialog(state.getStage(), "Delete " + category + "?", "Delete");
+        List<String> others = state.getSortedCategories().stream().filter(c -> !c.equals(category)).toList();
+        if (!isInUse(category)) {
+            form.note("Nothing uses this category.").onSubmit(() -> {
+                String problem = reassign(category, null, () -> state.getCategories().remove(category));
+                if (problem == null) Toast.show("Deleted " + category);
+                return problem;
+            }).show(null);
             return;
         }
-
-        // In use — reassign its expenses to another category (a merge)
-        List<String> others = state.getCategories().stream()
-            .filter(c -> !c.equals(cat)).collect(Collectors.toList());
-        if (others.isEmpty()) {
-            showMsg("Add another category first to move these expenses into", true);
-            return;
-        }
-        ChoiceDialog<String> dialog = new ChoiceDialog<>(others.get(0), others);
-        dialog.initOwner(state.getStage());
-        dialog.setTitle("Delete Category");
-        dialog.setHeaderText("\"" + cat + "\" is used by " + count + " expense" + (count == 1 ? "" : "s") + ".");
-        dialog.setContentText("Move them to:");
-        UIUtils.applyStylesheet(dialog.getDialogPane());
-        dialog.showAndWait().ifPresent(target -> {
-            if (target == null || target.equals(cat)) return;
-            int n = reassignPersist(cat, target, () -> state.getCategories().remove(cat));
-            if (n >= 0) {
-                showMsg("Moved " + n + " expense" + (n == 1 ? "" : "s") + " to \"" + target + "\" and deleted \"" + cat + "\"", false);
-            }
-        });
+        ComboBox<String> target = new ComboBox<>(FXCollections.observableArrayList(others));
+        target.setValue(others.contains(TransactionClassifier.UNCATEGORIZED) ? TransactionClassifier.UNCATEGORIZED
+            : others.isEmpty() ? null : others.get(0));
+        form.note("Everything in it moves to the category you choose.")
+            .add(FormDialog.field("Move them to", target))
+            .onSubmit(() -> {
+                String to = target.getValue();
+                if (to == null) return "Add another category first to move them to.";
+                String problem = reassign(category, to, () -> state.getCategories().remove(category));
+                if (problem == null) Toast.show("Moved everything in " + category + " to " + to);
+                return problem;
+            }).show(target);
     }
 
+    private boolean isInUse(String category) {
+        ExpenseManager manager = state.getManager();
+        return java.util.stream.Stream.concat(manager.getExpenses().stream(), manager.getBaseRecurringExpenses().stream())
+                .anyMatch(e -> category.equals(e.getCategory()))
+            || state.getCategorizationRules().getRules().containsValue(category)
+            || state.getBudgets().getOrDefault(category, 0.0) > 0;
+    }
+
+    @FXML
+    private void handleExchangeRates() { ExchangeRatesDialog.open(state); }
+
     /**
-     * Reassigns {@code oldCat}→{@code newCat} (expenses, budgets, rules), applies the category-list
-     * change, then persists. On save failure, fully restores the prior in-memory state so memory and
-     * disk stay consistent (matching the add path).
-     * @return number of expenses reassigned, or -1 if the save failed (error already shown).
+     * Moves everything from one category to another, applies the change to the category list, and
+     * saves. If saving fails everything in memory goes back to how it was.
+     *
+     * @param to null when nothing uses {@code from}
+     * @return what went wrong, or null
      */
-    private int reassignPersist(String oldCat, String newCat, Runnable categoryListUpdate) {
-        Map<Expense, String> catSnapshot = state.getManager().snapshotCategories();
-        List<String> catsSnapshot = new ArrayList<>(state.getCategories());
-        Map<String, Double> budgetSnapshot = new HashMap<>(state.getBudgets());
-        Map<String, String> rulesSnapshot = new LinkedHashMap<>(state.getCategorizationRules().getRules());
+    private String reassign(String from, String to, Runnable updateCategoryList) {
+        Map<Expense, String> categoryOf = state.getManager().snapshotCategories();
+        List<String> categories = new ArrayList<>(state.getCategories());
+        Map<String, Double> budgets = new HashMap<>(state.getBudgets());
+        Map<String, String> rules = new LinkedHashMap<>(state.getCategorizationRules().getRules());
 
-        int n = cascadeReassign(oldCat, newCat);
-        categoryListUpdate.run();
-
-        if (persistAll()) {
-            state.requestRefresh();
-            return n;
+        if (to != null) cascadeReassign(from, to);
+        else state.getBudgets().remove(from);
+        updateCategoryList.run();
+        try {
+            state.saveExpenses();
+            // Renaming also rewrites the categories of changed occurrences.
+            state.saveRecurringOverrides();
+            state.getStorage().saveBudgets(state.getBudgets());
+            state.getStorage().saveCategorizationRules(state.getCategorizationRules().getRules());
+            state.getStorage().saveCategories(state.getCategories());
+        } catch (Exception ex) {
+            state.getManager().restoreCategories(categoryOf);
+            state.getCategories().setAll(categories);
+            state.getBudgets().clear();
+            state.getBudgets().putAll(budgets);
+            state.getCategorizationRules().loadFrom(rules);
+            return "Couldn't save: " + ex.getMessage();
         }
-
-        // Save failed — roll back every in-memory change to keep memory consistent with disk.
-        state.getManager().restoreCategories(catSnapshot);
-        state.getCategories().setAll(catsSnapshot);
-        state.getBudgets().clear();
-        state.getBudgets().putAll(budgetSnapshot);
-        state.getCategorizationRules().loadFrom(rulesSnapshot);
-        return -1;
+        state.requestRefresh();
+        return null;
     }
 
     /** Reassigns expenses, recurring templates, budgets, and rules from {@code oldCat} to {@code newCat}. */
-    private int cascadeReassign(String oldCat, String newCat) {
-        int n = state.getManager().renameCategory(oldCat, newCat);
+    private void cascadeReassign(String oldCat, String newCat) {
+        state.getManager().renameCategory(oldCat, newCat);
 
         Map<String, Double> budgets = state.getBudgets();
         if (budgets.containsKey(oldCat)) {
@@ -417,34 +402,17 @@ public class SettingsController {
             else updated.put(e.getKey(), e.getValue());
         }
         if (ruleChanged) state.getCategorizationRules().loadFrom(updated);
-
-        return n;
-    }
-
-    private boolean persistAll() {
-        try {
-            state.saveExpenses();
-            // renameCategory also rewrites per-occurrence override categories.
-            state.saveRecurringOverrides();
-            state.getStorage().saveBudgets(state.getBudgets());
-            state.getStorage().saveCategorizationRules(state.getCategorizationRules().getRules());
-            state.getStorage().saveCategories(state.getCategories());
-            return true;
-        } catch (Exception ex) {
-            showMsg("Failed to save changes: " + ex.getMessage(), true);
-            return false;
-        }
     }
 
     private void showMsg(String message, boolean isError) {
-        UIUtils.showMessage(message, isError, categoryErrorLabel);
+        UIUtils.showMessage(message, isError, messageLabel);
     }
 
-    /** A category and how many expenses currently use it. */
+    /** A category and how many transactions use it. */
     public record CategoryStat(String name, long count) {
         public String usageText() {
             if (count == 0) return "—";
-            return count + (count == 1 ? " expense" : " expenses");
+            return count + (count == 1 ? " transaction" : " transactions");
         }
     }
 }

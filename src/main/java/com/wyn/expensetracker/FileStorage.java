@@ -937,7 +937,16 @@ public class FileStorage {
 
     // ======================== Recurring occurrence overrides ========================
 
+    /** The file is there but couldn't be read, so memory doesn't have what's in it. */
+    private boolean overridesUnread;
+
     public void saveRecurringOverrides(List<OccurrenceOverride> overrides) throws IOException {
+        if (overridesUnread) {
+            if (overrides.isEmpty()) return;
+            Path unread = Path.of(baseDir, "recurring_overrides.txt");
+            Files.copy(unread, Path.of(baseDir, "recurring_overrides.unread-" + System.currentTimeMillis() + ".txt"));
+            overridesUnread = false;
+        }
         atomicWrite(Path.of(baseDir + File.separator + "recurring_overrides.txt"), out -> {
             for (OccurrenceOverride o : overrides) {
                 if (o == null || o.isEmpty()) continue;
@@ -956,6 +965,7 @@ public class FileStorage {
         List<OccurrenceOverride> result = new ArrayList<>();
         File file = new File(baseDir + File.separator + "recurring_overrides.txt");
         if (!file.exists()) return result;
+        overridesUnread = true;
         try (BufferedReader reader = openReader(file)) {
             String line;
             int lineNumber = 0;
@@ -982,6 +992,7 @@ public class FileStorage {
                 }
             }
         }
+        overridesUnread = false;
         return result;
     }
 

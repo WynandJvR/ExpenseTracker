@@ -101,7 +101,7 @@ public class ImportReviewDialog {
         dialogStage = new Stage();
         dialogStage.initModality(Modality.WINDOW_MODAL);
         dialogStage.initOwner(owner);
-        dialogStage.setTitle("Review Import - " + items.size() + " items found");
+        dialogStage.setTitle("Check the items");
 
         // Summary label
         summaryLabel = new Label();
@@ -117,7 +117,7 @@ public class ImportReviewDialog {
         updateSummary();
 
         // Auto-deselect duplicates checkbox
-        CheckBox autoDeselectDuplicates = new CheckBox("Auto-deselect duplicates");
+        CheckBox autoDeselectDuplicates = new CheckBox("Leave out duplicates");
         autoDeselectDuplicates.setSelected(true);
 
         // Create tables for each tab
@@ -188,7 +188,7 @@ public class ImportReviewDialog {
             VBox.setVgrow(tabPane, Priority.ALWAYS);
             leftPane.setPadding(new Insets(5));
 
-            Label ocrTitle = new Label("OCR Text");
+            Label ocrTitle = new Label("What was read from the photo");
             ocrTitle.getStyleClass().add("form-label");
             VBox rightPane = new VBox(5, ocrTitle, ocrArea);
             VBox.setVgrow(ocrArea, Priority.ALWAYS);
@@ -569,17 +569,36 @@ public class ImportReviewDialog {
         return expenseTable;
     }
 
+    /** Turns the ticked items into transactions. @param otherwise the category for those without one */
+    private void addSelected(List<ImportItem> items, String otherwise) {
+        for (ImportItem item : items) {
+            if (!item.isSelected() || item.getAmount() <= 0) continue;
+            String category = item.getCategory();
+            if (category == null || category.isBlank()) {
+                category = otherwise;
+                if (!categories.contains(category)) categories.add(category);
+            }
+            Expense expense = new Expense(item.getAmount(), category, item.getDate(), item.getDescription());
+            if (items == incomeItems) {
+                // A refund reduces spending; it isn't income.
+                if ("Refund".equals(item.getStatus())) expense.setRefund(true);
+                else expense.setIncome(true);
+            }
+            result.add(expense);
+        }
+    }
+
     private HBox createButtonBar() {
-        Button selectAll = new Button("Select All");
-        selectAll.getStyleClass().add("primary-button");
+        Button selectAll = new Button("Select all");
+        selectAll.getStyleClass().add("secondary-button");
         selectAll.setOnAction(e -> {
             getActiveTabItems().forEach(i -> i.setSelected(true));
             getActiveTable().refresh();
             updateSummary();
         });
 
-        Button deselectAll = new Button("Deselect All");
-        deselectAll.getStyleClass().add("primary-button");
+        Button deselectAll = new Button("Select none");
+        deselectAll.getStyleClass().add("secondary-button");
         deselectAll.setOnAction(e -> {
             getActiveTabItems().forEach(i -> i.setSelected(false));
             getActiveTable().refresh();
@@ -587,8 +606,8 @@ public class ImportReviewDialog {
         });
 
         // Bulk categorize: assign a category to all currently selected uncategorized items in active tab
-        Button bulkCategorize = new Button("Categorize Selected");
-        bulkCategorize.getStyleClass().add("primary-button");
+        Button bulkCategorize = new Button("Categorise selected");
+        bulkCategorize.getStyleClass().add("secondary-button");
         bulkCategorize.setOnAction(e -> {
             ObservableList<ImportItem> activeItems = getActiveTabItems();
             List<ImportItem> uncategorizedSelected = new ArrayList<>();
@@ -600,103 +619,28 @@ public class ImportReviewDialog {
             if (uncategorizedSelected.isEmpty()) {
                 return;
             }
-            ComboBox<String> catPicker = new ComboBox<>(sortedCategories);
-            catPicker.setEditable(true);
-            catPicker.setPromptText("Select category...");
-            catPicker.setMaxWidth(Double.MAX_VALUE);
-
-            Alert dialog = new Alert(Alert.AlertType.NONE);
-            dialog.initOwner(dialogStage);
-            dialog.setTitle("Bulk Categorize");
-            dialog.setHeaderText("Assign category to " + uncategorizedSelected.size() + " uncategorized selected item(s)");
-            dialog.getDialogPane().setContent(catPicker);
-            dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-            dialog.getDialogPane().getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-
-            dialog.showAndWait().ifPresent(bt -> {
-                if (bt == ButtonType.OK) {
-                    String cat = catPicker.getValue();
-                    if (cat == null || cat.trim().isEmpty()) {
-                        cat = catPicker.getEditor().getText();
-                    }
-                    if (cat != null && !cat.trim().isEmpty()) {
-                        cat = cat.trim();
-                        if (!categories.contains(cat)) {
-                            categories.add(cat);
-                        }
-                        for (ImportItem item : uncategorizedSelected) {
-                            item.setCategory(cat);
-                            item.setStatus("Manual");
-                            // Learn keyword from each item
-                            String keyword = extractKeyword(item.getDescription());
-                            if (keyword != null && !keyword.isEmpty()) {
-                                learnedRules.put(keyword, cat);
-                            }
-                        }
-                        // Now propagate all learned rules to remaining uncategorized
-                        for (Map.Entry<String, String> rule : learnedRules.entrySet()) {
-                            propagateRule(rule.getKey(), rule.getValue(), null);
-                        }
-                        getActiveTable().refresh();
-                        updateSummary();
-                    }
+            CategoryPicker.show(bulkCategorize, sortedCategories, null, category -> {
+                if (!categories.contains(category)) categories.add(category);
+                for (ImportItem item : uncategorizedSelected) {
+                    item.setCategory(category);
+                    item.setStatus("Manual");
+                    String keyword = extractKeyword(item.getDescription());
+                    if (keyword != null && !keyword.isEmpty()) learnedRules.put(keyword, category);
                 }
+                // What was just learned also sorts the rest.
+                learnedRules.forEach((keyword, learned) -> propagateRule(keyword, learned, null));
+                getActiveTable().refresh();
+                updateSummary();
             });
         });
 
-        Button importBtn = new Button("Import Selected");
-        importBtn.getStyleClass().add("success-button");
+        Button importBtn = new Button("Add selected");
+        importBtn.getStyleClass().add("accent-button");
         importBtn.setOnAction(e -> {
             result = new ArrayList<>();
-            // Add selected expenses
-            for (ImportItem item : expenseItems) {
-                if (item.isSelected() && item.getAmount() > 0) {
-                    String cat = item.getCategory();
-                    if (cat == null || cat.trim().isEmpty()) {
-                        cat = "Uncategorized";
-                        if (!categories.contains(cat)) {
-                            categories.add(cat);
-                        }
-                    }
-                    result.add(new Expense(item.getAmount(), cat, item.getDate(),
-                        item.getDescription()));
-                }
-            }
-            // Add selected income items with income flag
-            for (ImportItem item : incomeItems) {
-                if (item.isSelected() && item.getAmount() > 0) {
-                    String cat = item.getCategory();
-                    if (cat == null || cat.trim().isEmpty()) {
-                        cat = "Income";
-                        if (!categories.contains(cat)) {
-                            categories.add(cat);
-                        }
-                    }
-                    Expense exp = new Expense(item.getAmount(), cat, item.getDate(),
-                        item.getDescription());
-                    // A refund reduces spending; it isn't income.
-                    if ("Refund".equals(item.getStatus())) {
-                        exp.setRefund(true);
-                    } else {
-                        exp.setIncome(true);
-                    }
-                    result.add(exp);
-                }
-            }
-            // Add selected recurring items (user chose to import them anyway)
-            for (ImportItem item : recurringItems) {
-                if (item.isSelected() && item.getAmount() > 0) {
-                    String cat = item.getCategory();
-                    if (cat == null || cat.trim().isEmpty()) {
-                        cat = "Uncategorized";
-                        if (!categories.contains(cat)) {
-                            categories.add(cat);
-                        }
-                    }
-                    result.add(new Expense(item.getAmount(), cat, item.getDate(),
-                        item.getDescription()));
-                }
-            }
+            addSelected(expenseItems, TransactionClassifier.UNCATEGORIZED);
+            addSelected(incomeItems, TransactionClassifier.INCOME);
+            addSelected(recurringItems, TransactionClassifier.UNCATEGORIZED);
             dialogStage.close();
         });
 

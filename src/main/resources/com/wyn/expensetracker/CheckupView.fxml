@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<ScrollPane xmlns="http://javafx.com/javafx"
+            xmlns:fx="http://javafx.com/fxml"
+            fx:controller="com.wyn.expensetracker.CheckupController"
+            fitToWidth="true" hbarPolicy="NEVER" styleClass="scroll-pane"
+            visible="false" managed="false">
+    <VBox spacing="16" styleClass="content-view">
+        <padding><Insets top="24" right="32" bottom="32" left="32"/></padding>
+
+        <VBox spacing="4">
+            <Label text="Check-up" styleClass="view-title"/>
+            <Label text="Payments you may have forgotten about, and transactions that look out of place."
+                   styleClass="view-subtitle" wrapText="true"/>
+        </VBox>
+
+        <VBox fx:id="emptyBox" styleClass="welcome" alignment="CENTER"/>
+
+        <VBox fx:id="contentBox" spacing="16">
+            <VBox spacing="12" styleClass="card">
+                <HBox alignment="CENTER_LEFT" spacing="8">
+                    <Label text="Repeating payments" styleClass="card-title" minWidth="-Infinity"/>
+                    <Region HBox.hgrow="ALWAYS"/>
+                    <Label fx:id="totalLabel" styleClass="muted-text"/>
+                </HBox>
+                <VBox fx:id="repeatingBox" spacing="16"/>
+            </VBox>
+            <VBox spacing="12" styleClass="card">
+                <HBox alignment="CENTER_LEFT" spacing="8">
+                    <Label text="Unusual transactions" styleClass="card-title" minWidth="-Infinity"/>
+                    <Region HBox.hgrow="ALWAYS"/>
+                    <Label fx:id="unusualHint" styleClass="muted-text"/>
+                </HBox>
+                <VBox fx:id="unusualBox" spacing="4"/>
+            </VBox>
+        </VBox>
+    </VBox>
+</ScrollPane>

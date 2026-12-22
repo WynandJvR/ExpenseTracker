@@ -16,18 +16,24 @@ A desktop app (JavaFX) that turns your bank statements into a clear picture of w
 
 ### Overview
 - Money in, money out, what's left over, and your latest account balance for the selected month
-- "Where your money went" — categories as bars, with budgets (right-click a category to set one)
+- "Where your money went" — categories as bars, with budgets (suggested from what you usually spend)
 - Money in vs out for the last six months
 - Notes that need attention: uncategorised transactions, statements that don't add up, an out-of-date latest statement, categories over budget
-- Upcoming bills, unusual spending, savings goals and debts
+- Upcoming bills, savings goals and debts
+
+### Check-up
+- **Repeating payments** found in your statements, however old: subscriptions, debit orders and memberships, with what each costs a year, when it started and whether the price went up. Say *I know it* (it's added to Recurring), *I'll cancel it* (you're told if it charges again) or *Not a subscription*
+- **Unusual transactions** from the last 12 months: possible double charges, price increases, penalty fees, and amounts far above normal, especially to someone you hadn't paid before. *Query it* tags the ones to take up with your bank
+- The sidebar shows how many things are waiting for you
 
 ### Transactions
 - One searchable table; switch between *This month* and *All time*, filter by type (spending, income, refunds, transfers), category, amount or tag
 - Double-click to edit; right-click for refunds, tags, receipts, recurring and own-account actions
-- Undo/redo everything (Ctrl+Z / Ctrl+Y); export to Excel
+- Select several rows to recategorise, retype, tag or delete them together
+- Undo and redo, including from the message after each change; export to Excel
 
 ### Planning
-- **Recurring** bills and income (daily → yearly, per-occurrence skip/edit), and detection of repeating payments in your statements
+- **Recurring** bills and income (daily → yearly, per-occurrence skip/edit)
 - **Analytics** — spending by category, trends, income vs spending, budgets, projections and a cash-flow calendar
 - **Debts** — amortisation schedules; link a debt to a keyword so its debit orders count as payments
 - **Savings goals**, multiple profiles, multi-currency with exchange rates
@@ -58,13 +64,18 @@ mvn package
 
 | Shortcut | Action |
 |---|---|
-| Ctrl+N | New expense (focus amount field) |
-| Ctrl+Z | Undo |
-| Ctrl+Y | Redo |
-| Ctrl+E | Export |
-| Ctrl+F | Search |
-| Alt+Left | Previous month |
-| Alt+Right | Next month |
+| Ctrl+N | Add a transaction |
+| Ctrl+F | Search transactions |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Alt+Left / Alt+Right | Previous / next month |
+| Ctrl+1 to Ctrl+7 | Open a screen, in sidebar order |
+| Ctrl+, | Settings |
+| Ctrl+E | Export to Excel |
+| Ctrl+Shift+C | Copy what's on this screen as text |
+| Enter / Delete | Edit / delete the selected transactions |
+| F1 | This list |
+
+On a Mac, use ⌘ instead of Ctrl and ⌥ instead of Alt.
 
 ## Data Storage
 
@@ -93,14 +104,15 @@ All data is stored per profile in `~/.expenseTracker/profiles/<name>/` as UTF-8 
 
 ## Architecture
 
-The application follows an MVC pattern with a Command-based undo/redo system:
+Each screen is an FXML view with its own controller. They share one `SharedState`, and every change to the ledger is a `Command`, so it can be undone.
 
-- **Models** — `Expense`, `RecurringExpense`, `CategoryTotal`, `ImportItem`
-- **Controller** — `MainController` handles all UI logic
-- **Manager** — `ExpenseManager` encapsulates business logic
-- **Storage** — `FileStorage` for persistence, `ExcelExporter` for export
-- **Commands** — `AddExpenseCommand`, `DeleteExpenseCommand`, `EditExpenseCommand`, etc.
-- **Parsers** — `FnbPdfParser`, `CsvStatementParser`, `ReceiptScanner`
+- **Shell** — `MainController`: sidebar, month, profiles, undo/redo and shortcuts
+- **Screens** — `DashboardController` (Overview), `ExpensesController` (Transactions), `ImportController`, `CheckupController`, `RecurringController`, `AnalyticsController`, `DebtController`, `SettingsController`
+- **Changes** — `TransactionActions` runs, saves and rolls back changes to transactions; `ExpenseManager` holds the ledger and the undo history
+- **Detection** — `SubscriptionFinder` (repeating payments), `UnusualFinder` and `AnomalyDetector` (odd transactions), `Checkup` (what you decided about them), `MerchantNames` (reading bank descriptions)
+- **Forms** — `FormDialog` is the base of every dialog; `Ui` has the shared building blocks
+- **Import** — `StatementImporter`, with `FnbPdfParser`, `CsvStatementParser` and others; `ReceiptScanner` for till slips
+- **Storage** — `FileStorage` (text files), `ExcelExporter`
 
 ## License
 

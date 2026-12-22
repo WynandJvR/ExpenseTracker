@@ -106,11 +106,12 @@ public class CategorizationRules {
      */
     public static String keywordFor(String description) {
         if (description == null) return null;
-        String clean = description
+        String clean = MerchantNames.withoutBankPrefix(description.trim())
             .replaceFirst("(?i)^\\[(CREDIT|TRANSFER)\\]\\s*", "")
             .replaceFirst("(?i)^(POS Purchase|Fuel Purchase|FNB App Payment (To|From)|FNB App Transfer (To|From)"
                 + "|Magtape (Credit|Debit)|Payshap (Credit|Account Off-Us)|Rtc Credit|FNB OB Pmt|Internet Pmt To"
-                + "|Refund Chq Card Purchase|Credit Voucher Vouch|Debit Order|DebiCheck|Payment To)(\\s+|$)", "")
+                + "|Refund Chq Card Purchase|Credit Voucher Vouch|Debit Order|DebiCheck|Payment To)(\\s+|$)", "");
+        clean = MerchantNames.withoutProcessor(clean)
             .replaceAll("\\d{6}\\*\\d{4}.*$", "")
             .trim();
         String[] words = clean.split("\\s+");

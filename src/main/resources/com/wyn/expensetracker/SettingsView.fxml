@@ -10,36 +10,39 @@
             fitToWidth="true" hbarPolicy="NEVER" styleClass="scroll-pane"
             visible="false" managed="false">
     <VBox spacing="16" styleClass="content-view">
-        <padding><Insets top="24" right="28" bottom="24" left="28"/></padding>
+        <padding><Insets top="24" right="32" bottom="32" left="32"/></padding>
 
         <Label text="Settings" styleClass="view-title"/>
+        <Label fx:id="messageLabel" styleClass="error-label" wrapText="true"/>
 
-        <!-- Currency -->
-        <VBox spacing="8" styleClass="panel-box">
-            <Label text="Currency" styleClass="section-title"/>
-            <Label text="Base currency for all amounts. Existing values are re-displayed in this currency using your exchange rates." styleClass="form-label" wrapText="true"/>
-            <HBox spacing="10" alignment="CENTER_LEFT">
-                <Label text="Base currency:" styleClass="form-label"/>
-                <ComboBox fx:id="currencyCombo" styleClass="combo-box" prefWidth="240"/>
+        <VBox spacing="12" styleClass="card">
+            <Label text="Currency" styleClass="card-title"/>
+            <Label text="Totals are shown in this currency. Amounts in other currencies are converted with your exchange rates."
+                   styleClass="muted-text" wrapText="true"/>
+            <HBox spacing="8" alignment="CENTER_LEFT">
+                <ComboBox fx:id="currencyCombo" prefWidth="260" accessibleText="Base currency"/>
+                <Button text="Exchange rates" styleClass="secondary-button" onAction="#handleExchangeRates"/>
             </HBox>
         </VBox>
 
-        <!-- Categories -->
-        <VBox spacing="8" styleClass="panel-box">
-            <Label text="Categories" styleClass="section-title"/>
-            <Label text="Rename, add, or remove categories. Renaming updates every expense, budget, and import rule that uses it. Deleting a category in use lets you move its expenses to another." styleClass="form-label" wrapText="true"/>
-            <TableView fx:id="categoryTable" styleClass="table-view" prefHeight="320">
+        <VBox spacing="12" styleClass="card">
+            <HBox spacing="8" alignment="CENTER_LEFT">
+                <Label text="Categories" styleClass="card-title"/>
+                <Region HBox.hgrow="ALWAYS"/>
+                <Button text="Add category" styleClass="secondary-button" onAction="#handleAddCategory"/>
+            </HBox>
+            <Label text="Renaming a category updates everything that uses it. Transfers, Income and Uncategorized are built in, so they stay." styleClass="muted-text" wrapText="true"/>
+            <TableView fx:id="categoryTable" prefHeight="330">
                 <columns>
                     <TableColumn fx:id="catNameColumn" text="Category" prefWidth="260"/>
                     <TableColumn fx:id="catCountColumn" text="Used by" prefWidth="160"/>
                 </columns>
             </TableView>
-            <HBox spacing="10" alignment="CENTER_LEFT">
-                <Button text="Add Category" styleClass="primary-button" onAction="#handleAddCategory"/>
+            <HBox spacing="8" alignment="CENTER_LEFT">
                 <Button fx:id="renameCategoryButton" text="Rename" styleClass="secondary-button" onAction="#handleRenameCategory" disable="true"/>
-                <Button fx:id="deleteCategoryButton" text="Delete" styleClass="danger-button" onAction="#handleDeleteCategory" disable="true"/>
+                <Region HBox.hgrow="ALWAYS"/>
+                <Button fx:id="deleteCategoryButton" text="Delete" styleClass="ghost-danger-button" onAction="#handleDeleteCategory" disable="true"/>
             </HBox>
-            <Label fx:id="categoryErrorLabel" styleClass="error-label"/>
         </VBox>
     </VBox>
 </ScrollPane>

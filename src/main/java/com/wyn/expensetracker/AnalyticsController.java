@@ -131,23 +131,10 @@ public class AnalyticsController {
     // ======================== MASTER CHART UPDATE ========================
 
     private void updateCharts() {
-        Integer selectedYear = state.getSelectedYear();
-        Month selectedMonth = state.getSelectedMonth();
+        YearMonth selectedYearMonth = state.getSelectedYearMonth();
+        int selectedYear = selectedYearMonth.getYear();
+        Month selectedMonth = selectedYearMonth.getMonth();
         String chartPeriod = state.getChartPeriod();
-
-        if (selectedYear == null || selectedMonth == null || chartPeriod == null) {
-            categoryChart.setData(FXCollections.observableArrayList());
-            monthlyTrendChart.getData().clear();
-            incomeVsExpensesChart.getData().clear();
-            budgetVsActualChart.getData().clear();
-            cumulativeSpendingChart.getData().clear();
-            categoryTrendChart.getData().clear();
-            yearOverYearChart.getData().clear();
-            recurringVsOneTimeChart.setData(FXCollections.observableArrayList());
-            return;
-        }
-
-        YearMonth selectedYearMonth = YearMonth.of(selectedYear, selectedMonth);
         YearMonth now = YearMonth.now();
 
         // Spend items plus refunds: every chart nets refunds against spend per category.

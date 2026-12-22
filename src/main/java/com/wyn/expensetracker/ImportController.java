@@ -17,8 +17,6 @@ import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
-import javafx.stage.Modality;
-import javafx.stage.Stage;
 import javafx.event.EventHandler;
 import javafx.stage.WindowEvent;
 
@@ -49,6 +47,7 @@ public class ImportController {
     @FXML private Button scanNowButton;
     @FXML private Button clearFolderButton;
     @FXML private Button deleteImportButton;
+    @FXML private Button removeRuleButton;
     @FXML private TableView<ImportRow> statementsTable;
     @FXML private TableColumn<ImportRow, String> periodColumn;
     @FXML private TableColumn<ImportRow, String> accountColumn;
@@ -131,11 +130,13 @@ public class ImportController {
             }
         });
         statementsTable.setItems(rows);
-        Label empty = new Label("Nothing imported yet — drop a statement above.");
+        Label empty = new Label("Nothing imported yet. Drop a statement above.");
         empty.getStyleClass().add("empty-state-hint");
         statementsTable.setPlaceholder(empty);
+        removeRuleButton.disableProperty().bind(rulesTable.getSelectionModel().selectedItemProperty().isNull());
         deleteImportButton.disableProperty().bind(statementsTable.getSelectionModel().selectedItemProperty().isNull());
 
+        Ui.hideWhenEmpty(importErrorLabel);
         setupDropZone();
     }
 
@@ -147,11 +148,6 @@ public class ImportController {
         rulesEmpty.setWrapText(true);
         rulesTable.setPlaceholder(rulesEmpty);
 
-        try {
-            state.getImportLogs().setAll(state.getStorage().loadImportLogs());
-        } catch (IOException e) {
-            state.getImportLogs().clear();
-        }
         ProfileManager pm = state.getProfileManager();
         registry = new ImportRegistry(pm.getProfileDir(pm.getActiveProfile()));
         registry.load();
@@ -480,7 +476,7 @@ public class ImportController {
         }
         resultBox.setVisible(true);
         resultBox.setManaged(true);
-        if (imported > 0) Toast.show("Imported " + imported + " transactions");
+        if (imported > 0) state.confirmWithUndo("Imported " + imported + " transaction" + (imported == 1 ? "" : "s"));
     }
 
     private HBox resultLine(StatementImporter.Prepared p) {
@@ -607,7 +603,7 @@ public class ImportController {
         boolean set = folder != null;
         folderLabel.setText(set
             ? folder + "\nNew statements saved here are imported automatically when the app opens."
-            : "Not set — pick the folder where you save your statements and new ones will be imported every time the app opens.");
+            : "Choose where you save your statements and new ones are imported whenever the app opens.");
         scanNowButton.setVisible(set);
         scanNowButton.setManaged(set);
         clearFolderButton.setVisible(set);
@@ -648,15 +644,6 @@ public class ImportController {
             .filter(exp -> log.getImportId().equals(exp.getImportId()))
             .collect(Collectors.toList());
 
-        Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
-        confirmation.initOwner(state.getStage());
-        UIUtils.applyStylesheet(confirmation.getDialogPane());
-        confirmation.setTitle("Remove import");
-        confirmation.setHeaderText("Remove " + log.getSourceFile() + "?");
-        confirmation.setContentText("Its " + toRemove.size() + " transaction(s) will be removed and the file "
-            + "won't be re-imported from your statements folder. You can still import it by hand, or press Ctrl+Z to undo.");
-        if (confirmation.showAndWait().orElse(null) != ButtonType.OK) return;
-
         ImportRegistry.StatementRecord record = selected.record;
         List<String> fps = new ArrayList<>();
         // Remember which fingerprints belonged to this import so undo can restore them.
@@ -696,7 +683,7 @@ public class ImportController {
         }
         state.requestRefresh();
         refreshRows();
-        Toast.show("Removed " + toRemove.size() + " transactions");
+        state.confirmWithUndo("Removed " + log.getSourceFile() + " and its " + toRemove.size() + " transactions");
     }
 
     private void saveRegistryQuietly() {
@@ -731,12 +718,12 @@ public class ImportController {
     private void handleScanReceipt() {
         ReceiptScanner receiptScanner = state.getReceiptScanner();
         if (!receiptScanner.isTessDataAvailable()) {
-            showMsg("OCR not available. Place eng.traineddata in ~/.expenseTracker/tessdata/", true);
+            showMsg("Reading receipts needs a language file: put eng.traineddata in ~/.expenseTracker/tessdata/", true);
             return;
         }
 
         FileChooser fileChooser = new FileChooser();
-        fileChooser.setTitle("Select Receipt Image");
+        fileChooser.setTitle("Choose a photo of a receipt");
         fileChooser.getExtensionFilters().addAll(
             new FileChooser.ExtensionFilter("Image Files", "*.jpg", "*.jpeg", "*.png", "*.bmp", "*.tiff", "*.tif"),
             new FileChooser.ExtensionFilter("All Files", "*.*")
@@ -752,13 +739,13 @@ public class ImportController {
         ProgressIndicator spinner = new ProgressIndicator();
         spinner.setPrefSize(48, 48);
         spinner.setMaxSize(48, 48);
-        Label ocrStatusLabel = new Label("Scanning receipt...");
-        ocrStatusLabel.setStyle("-fx-text-fill: white; -fx-font-size: 14px;");
+        Label ocrStatusLabel = new Label("Reading the receipt…");
         VBox spinnerBox = new VBox(12, spinner, ocrStatusLabel);
         spinnerBox.setAlignment(Pos.CENTER);
-        spinnerBox.setStyle("-fx-background-color: rgba(0,0,0,0.7); -fx-background-radius: 12; -fx-padding: 30;");
+        spinnerBox.getStyleClass().add("busy-box");
+        spinnerBox.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         StackPane overlay = new StackPane(spinnerBox);
-        overlay.setStyle("-fx-background-color: rgba(0,0,0,0.3);");
+        overlay.getStyleClass().add("busy-overlay");
 
         Scene scene = state.getStage().getScene();
         Parent originalRoot = scene.getRoot();
@@ -776,7 +763,7 @@ public class ImportController {
                 String ocrText = receiptScanner.performOcr(file);
 
                 if (Thread.currentThread().isInterrupted()) return;
-                Platform.runLater(() -> ocrStatusLabel.setText("Parsing items..."));
+                Platform.runLater(() -> ocrStatusLabel.setText("Finding the items…"));
 
                 List<ImportItem> items = receiptScanner.parseReceipt(ocrText, fallbackDate);
                 Double receiptTotal = receiptScanner.extractTotal(ocrText);
@@ -806,19 +793,18 @@ public class ImportController {
                     scene.setRoot(originalRoot);
 
                     if (items.isEmpty()) {
-                        // Show OCR text so user can see what was scanned
-                        Alert alert = new Alert(Alert.AlertType.WARNING);
-                        alert.initOwner(state.getStage());
-                        alert.setTitle("No Items Found");
-                        alert.setHeaderText("Could not extract any line items from this receipt.");
-                        alert.getDialogPane().getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-                        TextArea ocrArea = new TextArea(ocrText);
-                        ocrArea.setEditable(false);
-                        ocrArea.setWrapText(true);
-                        ocrArea.setPrefHeight(300);
-                        alert.getDialogPane().setExpandableContent(
-                            new VBox(5, new Label("OCR text (for debugging):"), ocrArea));
-                        alert.showAndWait();
+                        TextArea text = new TextArea(ocrText);
+                        text.setEditable(false);
+                        text.setWrapText(true);
+                        text.setPrefRowCount(10);
+                        new FormDialog(state.getStage(), "No items found on this receipt", "Add it by hand")
+                            .note("A sharper, straight-on photo in good light usually works better.")
+                            .add(FormDialog.field("What could be read", text))
+                            .onSubmit(() -> {
+                                Platform.runLater(() -> TransactionDialog.add(state, new TransactionActions(state)));
+                                return null;
+                            })
+                            .show(null);
                         return;
                     }
                     double itemSum = items.stream().mapToDouble(ImportItem::getAmount).sum();
@@ -846,7 +832,7 @@ public class ImportController {
                     state.getStage().setOnCloseRequest(originalCloseHandler);
                     wrapper.getChildren().clear();
                     scene.setRoot(originalRoot);
-                    showMsg("OCR failed: " + why, true);
+                    showMsg("Couldn't read the receipt: " + why, true);
                 });
             }
         });
@@ -860,185 +846,83 @@ public class ImportController {
 
     @FXML
     private void handleAddRule() {
-        Stage ruleStage = new Stage();
-        ruleStage.initModality(Modality.WINDOW_MODAL);
-        ruleStage.initOwner(state.getStage());
-        ruleStage.setTitle("Add Categorization Rule");
-
-        Label titleLabel = new Label("Add Auto-Categorization Rule");
-        titleLabel.getStyleClass().add("section-title");
-
-        Label keywordLabel = new Label("Keyword (matched in description):");
-        keywordLabel.getStyleClass().add("form-label");
-        TextField keywordField = new TextField();
-        keywordField.getStyleClass().add("text-field");
-        keywordField.setPromptText("e.g., SPAR, UBER, NETFLIX");
-
-        Label catLabel = new Label("Category:");
-        catLabel.getStyleClass().add("form-label");
-        ComboBox<String> catCombo = new ComboBox<>(state.getSortedCategories());
-        catCombo.setEditable(true);
-        catCombo.getStyleClass().add("combo-box");
-        catCombo.setMaxWidth(Double.MAX_VALUE);
-
-        Button addBtn = new Button("Add Rule");
-        addBtn.getStyleClass().add("accent-button");
-        addBtn.setOnAction(e -> {
-            String keyword = keywordField.getText().trim();
-            String cat = catCombo.getValue();
-            if (cat == null || cat.trim().isEmpty()) {
-                cat = catCombo.getEditor().getText().trim();
-            }
-            if (keyword.isEmpty() || cat.isEmpty()) return;
-
-            if (!state.getCategories().contains(cat)) {
-                state.getCategories().add(cat);
-                try { state.getStorage().saveCategories(state.getCategories()); } catch (IOException ex) { /* ignore */ }
-            }
-            state.getCategorizationRules().addRule(keyword, cat);
-            try { state.getStorage().saveCategorizationRules(state.getCategorizationRules().getRules()); } catch (IOException ex) { /* ignore */ }
-            ruleStage.close();
-            // Apply the new rule to anything still uncategorised right away.
-            handleRecategorize();
-            refresh();
-        });
-
-        Button cancelBtn = new Button("Cancel");
-        cancelBtn.getStyleClass().add("ghost-button");
-        cancelBtn.setOnAction(e -> ruleStage.close());
-
-        HBox btnBox = new HBox(10, addBtn, cancelBtn);
-        btnBox.setAlignment(Pos.CENTER_RIGHT);
-
-        VBox layout = new VBox(8, titleLabel, keywordLabel, keywordField, catLabel, catCombo, btnBox);
-        layout.setPadding(new Insets(15));
-        layout.getStyleClass().add("root-pane");
-
-        Scene scene = new Scene(layout, 380, 300);
-        scene.getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-        ruleStage.setMinWidth(300);
-        ruleStage.setMinHeight(250);
-        ruleStage.setScene(scene);
-        ruleStage.showAndWait();
+        TextField keyword = new TextField();
+        keyword.setPromptText("e.g. SPAR, UBER, NETFLIX");
+        ComboBox<String> category = new ComboBox<>(state.getSortedCategories());
+        category.setEditable(true);
+        new FormDialog(state.getStage(), "Add a rule", "Add rule")
+            .add(FormDialog.field("When the description contains", keyword), FormDialog.field("Put it in", category))
+            .onSubmit(() -> {
+                String word = keyword.getText().trim(), chosen = category.getEditor().getText().trim();
+                if (word.isEmpty()) return "Type a word from the description, such as the shop's name.";
+                if (chosen.isEmpty()) return "Choose a category.";
+                if (!state.getCategories().contains(chosen)) state.getCategories().add(chosen);
+                state.getCategorizationRules().addRule(word, chosen);
+                try {
+                    state.getStorage().saveCategories(state.getCategories());
+                    state.getStorage().saveCategorizationRules(state.getCategorizationRules().getRules());
+                } catch (IOException ex) {
+                    return "Couldn't save: " + ex.getMessage();
+                }
+                return null;
+            })
+            .show(keyword);
+        // Sort anything still uncategorised with it right away.
+        if (!keyword.getText().isBlank() && state.getCategorizationRules().categorize(keyword.getText()) != null) {
+            recategorize(false);
+        }
+        refresh();
     }
 
     /** {@code lines} start at the header row; {@code firstDataLine} indexes the rows of {@code text}. */
     private List<ImportItem> showCsvMappingDialog(String text, String[] headers, char delimiter, String[] lines,
                                                   int firstDataLine) {
-        Stage mappingStage = new Stage();
-        mappingStage.initModality(Modality.WINDOW_MODAL);
-        mappingStage.initOwner(state.getStage());
-        mappingStage.setTitle("CSV Column Mapping");
-
-        ObservableList<String> headerList = FXCollections.observableArrayList(headers);
-
-        Label titleLabel = new Label("Map CSV columns to expense fields");
-        titleLabel.getStyleClass().add("section-title");
-
-        Label dateLabel = new Label("Date column:");
-        dateLabel.getStyleClass().add("form-label");
-        ComboBox<String> dateColCombo = new ComboBox<>(headerList);
-        dateColCombo.getStyleClass().add("combo-box");
-        dateColCombo.setMaxWidth(Double.MAX_VALUE);
-
-        Label amountLabel = new Label("Amount column:");
-        amountLabel.getStyleClass().add("form-label");
-        ComboBox<String> amountColCombo = new ComboBox<>(headerList);
-        amountColCombo.getStyleClass().add("combo-box");
-        amountColCombo.setMaxWidth(Double.MAX_VALUE);
-
-        Label descLabel = new Label("Description column:");
-        descLabel.getStyleClass().add("form-label");
-        ComboBox<String> descColCombo = new ComboBox<>(headerList);
-        descColCombo.getStyleClass().add("combo-box");
-        descColCombo.setMaxWidth(Double.MAX_VALUE);
-
-        Label dateFormatLabel = new Label("Date format:");
-        dateFormatLabel.getStyleClass().add("form-label");
-        ComboBox<String> dateFormatCombo = new ComboBox<>(
+        List<String> names = Arrays.asList(headers);
+        ComboBox<String> date = new ComboBox<>(FXCollections.observableArrayList(names));
+        ComboBox<String> amount = new ComboBox<>(FXCollections.observableArrayList(names));
+        ComboBox<String> description = new ComboBox<>(FXCollections.observableArrayList(names));
+        ComboBox<String> dateFormat = new ComboBox<>(
             FXCollections.observableArrayList(CsvStatementParser.DETECTABLE_DATE_FORMATS));
-        dateFormatCombo.getStyleClass().add("combo-box");
-        dateFormatCombo.setValue("yyyy-MM-dd");
-        dateFormatCombo.setMaxWidth(Double.MAX_VALUE);
-
-        CheckBox negativeIsExpense = new CheckBox("Negative amounts are expenses");
-        negativeIsExpense.getStyleClass().add("check-box");
+        dateFormat.setValue("yyyy-MM-dd");
+        CheckBox negativeIsExpense = new CheckBox("Negative amounts are money out");
         negativeIsExpense.setSelected(true);
 
-        // Auto-select columns by common header names
-        for (int i = 0; i < headers.length; i++) {
-            String h = headers[i].toLowerCase().trim();
-            if (h.contains("date")) dateColCombo.setValue(headers[i]);
-            else if (h.contains("amount") || h.contains("debit") || h.contains("value")) amountColCombo.setValue(headers[i]);
-            else if (h.contains("desc") || h.contains("narr") || h.contains("detail") || h.contains("reference")) descColCombo.setValue(headers[i]);
+        for (String header : names) {
+            String h = header.toLowerCase().trim();
+            if (h.contains("date")) date.setValue(header);
+            else if (h.contains("amount") || h.contains("debit") || h.contains("value")) amount.setValue(header);
+            else if (h.contains("desc") || h.contains("narr") || h.contains("detail") || h.contains("reference")) description.setValue(header);
         }
         // Suggest the date format the rows actually use, as automatic detection would.
-        java.util.function.Consumer<String> suggestFormat = col -> {
-            int idx = Arrays.asList(headers).indexOf(col);
-            String detected = idx < 0 ? null : CsvStatementParser.detectDateFormat(lines, 1, idx, delimiter);
-            if (detected != null) dateFormatCombo.setValue(detected);
+        java.util.function.Consumer<String> suggestFormat = column -> {
+            int i = names.indexOf(column);
+            String detected = i < 0 ? null : CsvStatementParser.detectDateFormat(lines, 1, i, delimiter);
+            if (detected != null) dateFormat.setValue(detected);
         };
-        if (dateColCombo.getValue() != null) suggestFormat.accept(dateColCombo.getValue());
-        dateColCombo.valueProperty().addListener((obs, old, col) -> suggestFormat.accept(col));
+        suggestFormat.accept(date.getValue());
+        date.valueProperty().addListener((obs, old, column) -> suggestFormat.accept(column));
 
-        // Preview
-        Label previewLabel = new Label("Preview (first 3 rows):");
-        previewLabel.getStyleClass().add("form-label");
-        TextArea previewArea = new TextArea();
-        previewArea.setEditable(false);
-        previewArea.getStyleClass().add("import-preview");
-        previewArea.setPrefHeight(80);
-        StringBuilder preview = new StringBuilder();
-        for (int i = 0; i < Math.min(4, lines.length); i++) {
-            preview.append(lines[i]).append("\n");
-        }
-        previewArea.setText(preview.toString());
+        TextArea preview = new TextArea(String.join("\n", Arrays.asList(lines).subList(0, Math.min(4, lines.length))));
+        preview.setEditable(false);
+        preview.getStyleClass().add("import-preview");
+        preview.setPrefRowCount(4);
 
-        final List<ImportItem>[] resultHolder = new List[]{null};
-
-        Button okBtn = new Button("Parse");
-        okBtn.getStyleClass().add("accent-button");
-        okBtn.setOnAction(e -> {
-            String dateCol = dateColCombo.getValue();
-            String amountCol = amountColCombo.getValue();
-            String descCol = descColCombo.getValue();
-            if (dateCol == null || amountCol == null) {
-                return;
-            }
-            int dateIdx = Arrays.asList(headers).indexOf(dateCol);
-            int amountIdx = Arrays.asList(headers).indexOf(amountCol);
-            int descIdx = descCol != null ? Arrays.asList(headers).indexOf(descCol) : -1;
-
-            resultHolder[0] = CsvStatementParser.parse(text, delimiter, dateIdx, amountIdx, -1,
-                descIdx, -1, dateFormatCombo.getValue(), negativeIsExpense.isSelected(), firstDataLine);
-            mappingStage.close();
-        });
-
-        Button cancelBtn = new Button("Cancel");
-        cancelBtn.getStyleClass().add("ghost-button");
-        cancelBtn.setOnAction(e -> mappingStage.close());
-
-        HBox btnBox = new HBox(10, okBtn, cancelBtn);
-        btnBox.setAlignment(Pos.CENTER_RIGHT);
-
-        VBox layout = new VBox(8, titleLabel, dateLabel, dateColCombo, amountLabel, amountColCombo,
-            descLabel, descColCombo, dateFormatLabel, dateFormatCombo, negativeIsExpense,
-            previewLabel, previewArea, btnBox);
-        layout.setPadding(new Insets(15));
-        layout.getStyleClass().add("root-pane");
-
-        ScrollPane scrollPane = new ScrollPane(layout);
-        scrollPane.setFitToWidth(true);
-        scrollPane.getStyleClass().add("root-pane");
-
-        Scene scene = new Scene(scrollPane, 450, 550);
-        scene.getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-        mappingStage.setMinWidth(350);
-        mappingStage.setMinHeight(400);
-        mappingStage.setScene(scene);
-        mappingStage.showAndWait();
-
-        return resultHolder[0];
+        List<ImportItem> items = new ArrayList<>();
+        new FormDialog(state.getStage(), "Which column is which?", "Import")
+            .width(520)
+            .add(FormDialog.field("First rows of the file", preview))
+            .row(FormDialog.field("Date", date), FormDialog.field("Date format", dateFormat))
+            .row(FormDialog.field("Amount", amount), FormDialog.field("Description", description))
+            .add(negativeIsExpense)
+            .onSubmit(() -> {
+                if (date.getValue() == null || amount.getValue() == null) return "Choose the date and amount columns.";
+                items.clear();
+                items.addAll(CsvStatementParser.parse(text, delimiter, names.indexOf(date.getValue()), names.indexOf(amount.getValue()), -1,
+                    names.indexOf(description.getValue()), -1, dateFormat.getValue(), negativeIsExpense.isSelected(), firstDataLine));
+                return items.isEmpty() ? "No transactions could be read with these columns. Check the date format." : null;
+            })
+            .show(date);
+        return items;
     }
 
     // ------------------------------------------------------------ rules
@@ -1046,10 +930,7 @@ public class ImportController {
     @FXML
     private void handleRemoveRule() {
         CategorizationRules.RuleEntry selected = rulesTable.getSelectionModel().getSelectedItem();
-        if (selected == null) {
-            showMsg("Select a rule to remove.", true);
-            return;
-        }
+        if (selected == null) return;
         state.getCategorizationRules().removeRule(selected.getKeyword());
         try {
             state.getStorage().saveCategorizationRules(state.getCategorizationRules().getRules());
@@ -1061,7 +942,9 @@ public class ImportController {
 
     /** Runs the user's rules, then the built-in merchant list, over every uncategorised transaction. */
     @FXML
-    private void handleRecategorize() {
+    private void handleRecategorize() { recategorize(true); }
+
+    private void recategorize(boolean sayIfNothing) {
         int changed = recategorizeUncategorized(state);
         if (changed > 0) {
             try {
@@ -1073,8 +956,8 @@ public class ImportController {
             }
             state.requestRefresh();
             Toast.show("Categorised " + changed + " transaction" + (changed == 1 ? "" : "s"));
-        } else {
-            showMsg("No uncategorised transactions matched a rule.", false);
+        } else if (sayIfNothing) {
+            Toast.show("No uncategorised transactions matched a rule");
         }
     }
 
@@ -1088,7 +971,7 @@ public class ImportController {
             String cat = rules.categorize(expense.getDescription());
             if (cat == null && !expense.isIncome()) cat = TransactionClassifier.builtInCategory(expense.getDescription());
             if (cat != null && !cat.equals(expense.getCategory())) {
-                expense.setCategory(cat);
+                TransactionType.recategorize(expense, cat);
                 if (!state.getCategories().contains(cat)) state.getCategories().add(cat);
                 changed++;
             }

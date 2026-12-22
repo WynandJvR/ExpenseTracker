@@ -51,7 +51,7 @@ public final class TransactionClassifier {
     private static final java.util.Set<String> RUN_ON_KEYWORDS = java.util.Set.of(
         "liquor", "bobshop", "studocu", "privateinternet", "takealot", "steamgames", "mrdfood",
         "aliexpress", "sheetstreet", "superbalist", "evetech", "dischem", "woolworths", "checkers",
-        "mcdonald", "steam", "spotify", "netflix");
+        "mcdonald", "steam", "spotify", "netflix", "elektris");
     /** Built-in spending categories; a user rule pointing at one of these never re-files income. */
     private static final java.util.Set<String> SPENDING_CATEGORIES;
 
@@ -71,24 +71,24 @@ public final class TransactionClassifier {
     static {
         rule("Groceries", "checkers", "spar", "woolworths", "pick n pay", "picknpay", "pnp ", "shoprite",
             "food lover", "boxer", "usave", "okfoods", "ok foods", "fruit & veg", "fruit and veg",
-            "superspar", "kwikspar", "makro", "game store", "cambridge food", "sixty60", "dis-chem food");
+            "superspar", "kwikspar", "ok express", "ok minimark", "abattoir", "slaghuis", "butchery", "makro", "game store", "cambridge food", "sixty60", "dis-chem food");
         rule("Eating Out", "mr d food", "mrd ", "mrdfood", "mr delivery", "uber eats", "ubereats", "mcd ", "mcdonald",
             "kfc", "steers", "nandos", "nando's", "debonairs", "wimpy", "spur", "burger king", "bk ", "roman's",
             "romans pizza", "ocean basket", "starbucks", "vida e", "mugg & bean", "mugg and bean", "fishaways",
             "pizza", "restaurant", " cafe", "coffee", "bakery", "chicken licken", "hungry lion", "galito",
-            "col'cacchio", "rocomamas", "panarottis", "john dory", "news cafe", "tashas");
+            "col'cacchio", "rocomamas", "cafeteria", "kafeteria", "bistro", "pizz", "panarottis", "john dory", "news cafe", "tashas");
         rule("Shopping", "takealot", "takealo*t", "bobshop", "amazon", "shein", "temu", "makro online",
             "superbalist", "mr price", "mrp ", "pep ", "ackermans", "edgars", "truworths", "h&m", "zara",
             "cotton on", "sportscene", "totalsports", "incredible connection", "evetech", "samsung",
             "istore", "game ", "builders", "leroy merlin", "cashbuild", "bargain books", "exclusive books",
             "cna ", "payfast*", "clicks home", "paypal", "aliexpress", "sheetstreet", "sheet street",
-            "incredible", "hifi corp", "takealot.com", "wish.com");
+            "incredible", "hifi corp", "takealot.com", "wish.com", "markham", "mrpricehome", "mrpriceh", "west pack", "sportsmans", "postnet");
         rule("Fuel", "fuel purchase", "engen", "shell", "sasol", "caltex", "astron", "totalenergies",
             "bp ", "puma energy");
-        rule("Transport", "uber", "bolt", "gautrain", "e-toll", "sanral", "parking", "taxify", "didi");
+        rule("Transport", "uber", "bolt", "gautrain", "e-toll", "sanral", "parking", "taxify", "didi", "car wash", "carwash");
         rule("Travel", "flysafair", "safair", "airlink", "lift airline", "kulula", "british airways",
             "airbnb", "booking.com", "hotel", "lodge", "guest house", "guesthouse", "emirates", "qatar air");
-        rule("Utilities", "prepaid electricity", "electricity prepaid", "electricity", "municipal", "munic ",
+        rule("Utilities", "prepaid electricity", "electricity prepaid", "electricity", "elektris", "municipal", "munic ",
             "water & lights", "eskom", "city of ", "rates and taxes");
         rule("Phone & Internet", "airtime", "data bundle", "connect topup", "hybrid subscription fee",
             "vodacom", "vodashop", "mtn ", "telkom", "cell c", "rain ", "afrihost", "webafrica", "vumatel",
@@ -98,9 +98,10 @@ public final class TransactionClassifier {
             "google one", "google play", "google ", "xbox", "playstation", "psn ", "nintendo");
         rule("Software & AI", "claude.ai", "anthropic", "openai", "chatgpt", "neon.tech", "fly.io",
             "google cloud", "github", "privateinternet", "private internet", "vpn", "digitalocean", "aws ", "vercel",
-            "cursor", "jetbrains", "microsoft", "adobe", "notion.so", "x corp");
+            "cursor", "jetbrains", "microsoft", "adobe", "notion.so", "x corp", "x developer", "cloudflare", "paypal *proton",
+            "proton vpn", "proton mail", "proton ag");
         rule("Games", "steam", "steamgames", "epic games", "riot games", "xsolla",
-            "blizzard", "ea games", "g2a", "instant gaming");
+            "blizzard", "ea games", "g2a", "instant gaming", "fortnite", "roblox", "pokemon", "clash of", "oculus");
         rule("Health", "dischem", "dis-chem", "clicks", "pharmacy", "apteek", "medirite", "doctor",
             "dentist", "optometrist", "spec-savers", "specsavers", "hospital", "netcare",
             "mediclinic", "life healthcare", "pathcare", "lancet", "ampath", "medical aid", "discovery health");
@@ -114,12 +115,12 @@ public final class TransactionClassifier {
         rule("Alcohol", "liquor", "tops ", "ultra liquors", "norman goodfellows", "bottle store");
         rule("Education", "university", "unisa", "nwu", "tuition", "school fees", "udemy", "coursera",
             "eduvos", "studocu");
-        rule("Entertainment", "ster-kinekor", "ster kinekor", "sterkinekor", "nu metro", "computicket", "ticketpro",
+        rule("Entertainment", "ster-kinekor", "ster kinekor", "sterkinekor", "nu metro", "computicket", "ticketpro", "ten pin", "powerball", "lotto",
             "quicket", "howler", "webtickets");
         rule(BANK_FEES, "bank charges", "service fee", "monthly account fee", "#monthly", "admin fee",
             "transaction fee", "sms notification", "notific fee", "honouring fee", "unpaid fee",
             "cash deposit fee", "card replacement");
-        rule("Rent", "rent", "huur");
+        rule("Rent", "rent", "huur", "woonstel");
         // Interest charged on an overdraft or card is a cost of banking.
         rule(BANK_FEES, "interest adjustment", "debit interest", "overdraft interest", "int on overdraft",
             "interest on overdraft", "int on debit balance", "interest on debit balance", "fee reversal");
@@ -253,7 +254,7 @@ public final class TransactionClassifier {
 
     /**
      * Position of {@code word} in {@code text} where it isn't glued to a letter
-     * on either side ("spar" matches "Spar Riversdal" but not "Sparks"), or -1.
+     * on either side ("spar" matches "Spar Somerville" but not "Sparks"), or -1.
      */
     static int indexOfWord(String text, String word) {
         return indexOfWord(text, word, false);

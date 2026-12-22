@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<?import javafx.geometry.Insets?>
-<?import javafx.geometry.Orientation?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 
@@ -9,49 +7,8 @@
             xmlns:fx="http://javafx.com/fxml"
             fx:controller="com.wyn.expensetracker.MainController"
             styleClass="root-pane">
-    <top>
-        <HBox styleClass="toolbar" alignment="CENTER_LEFT" spacing="10">
-            <padding><Insets top="6" right="15" bottom="6" left="15"/></padding>
-            <ComboBox fx:id="profileCombo" styleClass="profile-combo" promptText="Profile"/>
-            <MenuButton text="Profiles" styleClass="profile-gear-button">
-                <tooltip><Tooltip text="Manage Profiles"/></tooltip>
-                <items>
-                    <MenuItem text="New Profile..." onAction="#handleCreateProfile"/>
-                    <MenuItem text="Rename Profile..." onAction="#handleRenameProfile"/>
-                    <SeparatorMenuItem/>
-                    <MenuItem text="Delete Profile..." onAction="#handleDeleteProfile"/>
-                </items>
-            </MenuButton>
-            <Separator orientation="VERTICAL" styleClass="toolbar-separator"/>
-            <Button fx:id="undoButton" text="Undo" styleClass="ghost-button" disable="true" onAction="#handleUndo">
-                <tooltip><Tooltip text="Undo (Ctrl+Z)"/></tooltip>
-            </Button>
-            <Button fx:id="redoButton" text="Redo" styleClass="ghost-button" disable="true" onAction="#handleRedo">
-                <tooltip><Tooltip text="Redo (Ctrl+Y)"/></tooltip>
-            </Button>
-            <Button text="?" styleClass="help-button" onAction="#handleShowShortcuts">
-                <tooltip><Tooltip text="Keyboard Shortcuts (Ctrl+/ or F1)"/></tooltip>
-            </Button>
-            <Region HBox.hgrow="ALWAYS"/>
-            <Button text="&#x25C0;" styleClass="nav-arrow" onAction="#handlePrevMonth">
-                <tooltip><Tooltip text="Previous Month (Alt+Left)"/></tooltip>
-            </Button>
-            <HBox spacing="6" alignment="CENTER" styleClass="period-display">
-                <padding><Insets top="4" right="12" bottom="4" left="12"/></padding>
-                <ComboBox fx:id="monthCombo" promptText="Month" styleClass="period-combo"/>
-                <ComboBox fx:id="yearCombo" promptText="Year" styleClass="period-combo"/>
-            </HBox>
-            <Button text="&#x25B6;" styleClass="nav-arrow" onAction="#handleNextMonth">
-                <tooltip><Tooltip text="Next Month (Alt+Right)"/></tooltip>
-            </Button>
-            <Button text="This month" styleClass="today-button" onAction="#handleThisMonth"/>
-            <Region HBox.hgrow="ALWAYS"/>
-        </HBox>
-    </top>
-
     <left>
         <VBox styleClass="sidebar-nav">
-            <padding><Insets top="18" bottom="12" left="10" right="10"/></padding>
             <Label text="Expense Tracker" styleClass="app-brand"/>
             <ToggleButton fx:id="navDashboard" text="Overview" styleClass="sidebar-nav-button" maxWidth="Infinity">
                 <graphic><Region styleClass="nav-icon,nav-icon-dashboard"/></graphic>
@@ -62,7 +19,10 @@
             <ToggleButton fx:id="navImport" text="Import" styleClass="sidebar-nav-button" maxWidth="Infinity">
                 <graphic><Region styleClass="nav-icon,nav-icon-import"/></graphic>
             </ToggleButton>
-            <Label text="PLAN" styleClass="nav-section"/>
+            <ToggleButton fx:id="navCheckup" text="Check-up" styleClass="sidebar-nav-button" maxWidth="Infinity">
+                <graphic><Region styleClass="nav-icon,nav-icon-checkup"/></graphic>
+            </ToggleButton>
+            <Label text="Plan" styleClass="nav-section"/>
             <ToggleButton fx:id="navRecurring" text="Recurring" styleClass="sidebar-nav-button" maxWidth="Infinity">
                 <graphic><Region styleClass="nav-icon,nav-icon-recurring"/></graphic>
             </ToggleButton>
@@ -76,28 +36,44 @@
             <ToggleButton fx:id="navSettings" text="Settings" styleClass="sidebar-nav-button" maxWidth="Infinity">
                 <graphic><Region styleClass="nav-icon,nav-icon-settings"/></graphic>
             </ToggleButton>
+            <!-- Active profile; the menu switches, creates, renames and deletes them -->
+            <MenuButton fx:id="profileMenu" styleClass="profile-menu" maxWidth="Infinity" popupSide="TOP"/>
         </VBox>
     </left>
 
     <center>
-        <StackPane fx:id="contentArea" styleClass="content-area">
-            <fx:include fx:id="dashboard" source="DashboardView.fxml"/>
-            <fx:include fx:id="expenses" source="ExpensesView.fxml"/>
-            <fx:include fx:id="recurring" source="RecurringView.fxml"/>
-            <fx:include fx:id="importTab" source="ImportView.fxml"/>
-            <fx:include fx:id="analytics" source="AnalyticsView.fxml"/>
-            <fx:include fx:id="debtsTab" source="DebtView.fxml"/>
-            <fx:include fx:id="settings" source="SettingsView.fxml"/>
-        </StackPane>
+        <BorderPane>
+            <top>
+                <HBox styleClass="toolbar" alignment="CENTER_LEFT" spacing="8">
+                    <HBox fx:id="periodBox"/>
+                    <Region HBox.hgrow="ALWAYS"/>
+                    <Button fx:id="undoButton" styleClass="icon-button" accessibleText="Undo" disable="true" onAction="#handleUndo">
+                        <graphic><Region styleClass="tool-icon,icon-undo"/></graphic>
+                    </Button>
+                    <Button fx:id="redoButton" styleClass="icon-button" accessibleText="Redo" disable="true" onAction="#handleRedo">
+                        <graphic><Region styleClass="tool-icon,icon-redo"/></graphic>
+                    </Button>
+                    <Button fx:id="helpButton" text="?" styleClass="icon-button" accessibleText="Keyboard shortcuts" onAction="#handleShowShortcuts"/>
+                    <Button fx:id="addButton" text="+ Add transaction" styleClass="accent-button" onAction="#handleAdd"/>
+                </HBox>
+            </top>
+            <center>
+                <StackPane fx:id="contentArea" styleClass="content-area">
+                    <fx:include fx:id="dashboard" source="DashboardView.fxml"/>
+                    <fx:include fx:id="expenses" source="ExpensesView.fxml"/>
+                    <fx:include fx:id="checkup" source="CheckupView.fxml"/>
+                    <fx:include fx:id="recurring" source="RecurringView.fxml"/>
+                    <fx:include fx:id="importTab" source="ImportView.fxml"/>
+                    <fx:include fx:id="analytics" source="AnalyticsView.fxml"/>
+                    <fx:include fx:id="debtsTab" source="DebtView.fxml"/>
+                    <fx:include fx:id="settings" source="SettingsView.fxml"/>
+                </StackPane>
+            </center>
+            <!-- Only there when something is wrong: saving normally just happens -->
+            <bottom>
+                <Label fx:id="saveProblemLabel" styleClass="save-problem" wrapText="true" maxWidth="Infinity"
+                       visible="false" managed="false"/>
+            </bottom>
+        </BorderPane>
     </center>
-
-    <bottom>
-        <HBox styleClass="status-bar" alignment="CENTER_LEFT" spacing="20">
-            <padding><Insets top="4" right="15" bottom="4" left="15"/></padding>
-            <Label fx:id="statusSaveLabel" text="Ready" styleClass="status-text"/>
-            <Region HBox.hgrow="ALWAYS"/>
-            <Label fx:id="statusCountLabel" text="" styleClass="status-text"/>
-            <Label text="F1 · keyboard shortcuts" styleClass="status-hint"/>
-        </HBox>
-    </bottom>
 </BorderPane>

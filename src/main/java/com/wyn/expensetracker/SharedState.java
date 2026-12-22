@@ -8,7 +8,7 @@ import javafx.collections.transformation.SortedList;
 import javafx.stage.Stage;
 
 import java.io.IOException;
-import java.time.Month;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -29,8 +29,6 @@ public class SharedState {
     private final ObservableList<String> categories;
     private final ObservableList<Expense> expenseList = FXCollections.observableArrayList();
     private final ObservableList<RecurringExpense> recurringList = FXCollections.observableArrayList();
-    private final ObservableList<CategoryTotal> categoryTotals = FXCollections.observableArrayList();
-    private final ObservableList<Expense> incomeList = FXCollections.observableArrayList();
     private final ObservableList<ImportLog> importLogs = FXCollections.observableArrayList();
     private final ObservableList<String> tags = FXCollections.observableArrayList();
     private final ObservableList<SavingsGoal> savingsGoals = FXCollections.observableArrayList();
@@ -40,18 +38,14 @@ public class SharedState {
     private final Set<String> dismissedAnomalyKeys = new HashSet<>();
     private final FilteredList<Expense> filteredData;
 
-    // Year list for combo
-    private final ObservableList<Integer> yearList = FXCollections.observableArrayList();
-
     // Settings
     private Map<YearMonth, Double> incomes;
     private Map<String, Double> budgets;
     private final StringProperty currencySymbol = new SimpleStringProperty("R");
     private final DoubleProperty recurringIncome = new SimpleDoubleProperty(0.0);
 
-    // Period selection (bound to toolbar combos)
-    private final ObjectProperty<Integer> selectedYear = new SimpleObjectProperty<>();
-    private final ObjectProperty<Month> selectedMonth = new SimpleObjectProperty<>();
+    /** The month every period-based screen shows. */
+    private final ObjectProperty<YearMonth> period = new SimpleObjectProperty<>(YearMonth.now());
     private final StringProperty chartPeriod = new SimpleStringProperty("Last 12 Months");
 
     // State flags
@@ -115,8 +109,6 @@ public class SharedState {
     public ObservableList<String> getCategories() { return categories; }
     public ObservableList<Expense> getExpenseList() { return expenseList; }
     public ObservableList<RecurringExpense> getRecurringList() { return recurringList; }
-    public ObservableList<CategoryTotal> getCategoryTotals() { return categoryTotals; }
-    public ObservableList<Expense> getIncomeList() { return incomeList; }
     public ObservableList<ImportLog> getImportLogs() { return importLogs; }
     public ObservableList<String> getTags() { return tags; }
     public ObservableList<SavingsGoal> getSavingsGoals() { return savingsGoals; }
@@ -126,7 +118,6 @@ public class SharedState {
     public CurrencyManager getCurrencyManager() { return currencyManager; }
     public Set<String> getDismissedAnomalyKeys() { return dismissedAnomalyKeys; }
     public FilteredList<Expense> getFilteredData() { return filteredData; }
-    public ObservableList<Integer> getYearList() { return yearList; }
 
     // --- Settings ---
 
@@ -146,24 +137,13 @@ public class SharedState {
 
     // --- Period selection ---
 
-    public ObjectProperty<Integer> selectedYearProperty() { return selectedYear; }
-    public Integer getSelectedYear() { return selectedYear.get(); }
-    public void setSelectedYear(Integer year) { selectedYear.set(year); }
-
-    public ObjectProperty<Month> selectedMonthProperty() { return selectedMonth; }
-    public Month getSelectedMonth() { return selectedMonth.get(); }
-    public void setSelectedMonth(Month month) { selectedMonth.set(month); }
+    public ObjectProperty<YearMonth> periodProperty() { return period; }
+    public YearMonth getSelectedYearMonth() { return period.get(); }
+    public void setSelectedYearMonth(YearMonth ym) { if (ym != null) period.set(ym); }
 
     public StringProperty chartPeriodProperty() { return chartPeriod; }
     public String getChartPeriod() { return chartPeriod.get(); }
     public void setChartPeriod(String period) { chartPeriod.set(period); }
-
-    public YearMonth getSelectedYearMonth() {
-        Integer y = getSelectedYear();
-        Month m = getSelectedMonth();
-        if (y == null || m == null) return null;
-        return YearMonth.of(y, m);
-    }
 
     // --- State flags ---
 
@@ -186,6 +166,74 @@ public class SharedState {
         // list listener cannot see; recompute derived spend data on every refresh.
         invalidateSpendCache();
         if (refreshCallback != null) refreshCallback.run();
+    }
+
+    // --- Undo from a toast ---
+
+    private Runnable undoCallback;
+
+    public void setUndoCallback(Runnable callback) { this.undoCallback = callback; }
+
+    /** Confirms what just happened, with an Undo button that reverses exactly that change. */
+    public void confirmWithUndo(String message) {
+        ExpenseManager changed = manager;
+        Command command = manager.lastCommand();
+        if (command == null || undoCallback == null) {
+            Toast.show(message);
+            return;
+        }
+        Toast.show(message, "Undo", () -> {
+            // Only while it's still the latest change: never undo something else by surprise.
+            if (manager == changed && manager.lastCommand() == command) undoCallback.run();
+        });
+    }
+
+    // --- Loading a profile ---
+
+    private interface Load { void run() throws Exception; }
+
+    /**
+     * Loads everything except the ledger from the current storage: budgets, rules, tags, goals,
+     * debts and currency. Anything unreadable starts empty rather than keeping another profile's data.
+     */
+    public void loadProfileData() {
+        budgets = new HashMap<>();
+        categorizationRules = new CategorizationRules();
+        importLogs.clear();
+        tags.clear();
+        savingsGoals.clear();
+        goalContributions.clear();
+        dismissedAnomalyKeys.clear();
+        debts.clear();
+        debtPayments.clear();
+
+        load("budgets", () -> budgets = storage.loadBudgets());
+        load("categorisation rules", () -> categorizationRules.loadFrom(storage.loadCategorizationRules()));
+        load("import history", () -> importLogs.setAll(storage.loadImportLogs()));
+        load("tags", () -> tags.setAll(storage.loadTags()));
+        load("savings goals", () -> {
+            savingsGoals.setAll(storage.loadGoals());
+            goalContributions.setAll(storage.loadGoalContributions());
+        });
+        load("dismissed notes", () -> dismissedAnomalyKeys.addAll(storage.loadDismissedAnomalies()));
+        load("exchange rates", () -> {
+            currencyManager.setBaseCurrency(storage.loadBaseCurrency());
+            currencyManager.setExchangeRates(storage.loadExchangeRates());
+        });
+        setCurrencySymbol(CurrencyManager.getSymbol(currencyManager.getBaseCurrency()));
+        load("debts", () -> {
+            debts.setAll(storage.loadDebts());
+            debtPayments.setAll(storage.loadDebtPayments());
+        });
+        setRecurringIncome(storage.loadRecurringIncome());
+    }
+
+    private static void load(String what, Load action) {
+        try {
+            action.run();
+        } catch (Exception e) {
+            System.err.println("Failed to load " + what + ": " + e.getMessage());
+        }
     }
 
     // --- Convenience methods ---
@@ -331,15 +379,6 @@ public class SharedState {
 
     /** Maximum distance (days) between an import and the occurrence it covers. */
     public static final int COVERAGE_WINDOW_DAYS = 5;
-    /**
-     * A bank description with reference numbers dropped but otherwise as printed: unlike
-     * {@link RecurringPatternDetector#normalizeDescription} it keeps words such as "debit order",
-     * which are what tell the contract apart from other purchases at the same company.
-     */
-    static String paymentKey(String description) {
-        return description.toLowerCase().replaceAll("\\d{4,}", " ").replaceAll("[^a-z0-9]+", " ").trim();
-    }
-
     /** Tighter window for pairing a bill with a charge at a different price. */
     static final int REPRICE_WINDOW_DAYS = 3;
 
@@ -456,7 +495,7 @@ public class SharedState {
                         && imp.getDescription().toLowerCase().contains(
                             occ.getSourceRecurringExpense().getDescription().toLowerCase().trim())) {
                     paidAs.computeIfAbsent(occ.getSourceRecurringExpense(), k -> new ArrayList<>())
-                        .add(paymentKey(imp.getDescription()));
+                        .add(imp.getDescription());
                 }
             }
         }
@@ -480,8 +519,8 @@ public class SharedState {
             if (candidates != 1 || found < 0) continue;
             List<String> earlier = paidAs.get(occ.getSourceRecurringExpense());
             if (earlier != null) {
-                String key = paymentKey(imports.get(found).getDescription());
-                if (earlier.stream().noneMatch(k -> RecurringPatternDetector.sameMerchantKey(k, key))) continue;
+                String paid = imports.get(found).getDescription();
+                if (earlier.stream().noneMatch(before -> MerchantNames.samePayment(before, paid))) continue;
             }
             covered.add(occ.getRecurringId());
             covering.add(imports.get(found));
@@ -824,6 +863,39 @@ public class SharedState {
             });
         }
         return items;
+    }
+
+    private Checkup checkup;
+    private int checkupKey;
+
+    /** Repeating payments and unusual transactions, worked out again only when something they depend on changed. */
+    public Checkup getCheckup() {
+        int key = Objects.hash(RecurringController.ledgerSignature(expenseList), new ArrayList<>(recurringList),
+            dismissedAnomalyKeys, currencyManager.getExchangeRates(), currencyManager.getBaseCurrency(), LocalDate.now());
+        if (checkup == null || key != checkupKey) {
+            Map<String, String> accounts = new HashMap<>();
+            if (importRegistry != null) {
+                for (ImportRegistry.StatementRecord r : importRegistry.getStatements()) {
+                    if (r.account != null) accounts.put(r.importId, ImportRegistry.accountKey(r.bank, r.account));
+                }
+            }
+            checkup = Checkup.of(new ArrayList<>(expenseList), recurringList, dismissedAnomalyKeys, getCurrencySymbol(),
+                currencyManager, getRecurringCoverage(), LocalDate.now(), e -> accounts.get(e.getImportId()));
+            checkupKey = key;
+        }
+        return checkup;
+    }
+
+    /** Bills still to come in the window, leaving out any a statement shows were already paid early. */
+    public List<Expense> upcomingBills(LocalDate from, LocalDate to) {
+        List<Expense> bills = manager.getUpcomingRecurring(from, to);
+        bills.removeIf(e -> e.isIncome() || e.isRefund() || e.isExcluded());
+        if (bills.isEmpty()) return bills;
+        List<Expense> all = new ArrayList<>(expenseList);
+        all.addAll(bills);
+        Set<String> paid = computeRecurringCoverage(all, currencyManager).coveredRecurringIds;
+        bills.removeIf(e -> paid.contains(e.getRecurringId()));
+        return bills;
     }
 
     /** Description of the synthetic items that carry projected variable spend. */

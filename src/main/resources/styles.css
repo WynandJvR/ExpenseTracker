@@ -12,9 +12,10 @@
     -c-border-strong: #3a4049;
     -c-text:          #e8eaed;
     -c-text-2:        #a9b0b9;
-    -c-text-3:        #737b86;
+    -c-text-3:        #949ca7;   /* faintest text: still 4.5:1 or better on every surface */
     -c-accent:        #4f8ef7;
-    -c-accent-hover:  #6aa1f9;
+    -c-accent-strong: #2f6bd8;   /* behind white text (5:1) */
+    -c-accent-strong-hover: #3a75e0;
     -c-accent-soft:   rgba(79, 142, 247, 0.14);
     -c-good:          #3fb97d;
     -c-good-soft:     rgba(63, 185, 125, 0.13);
@@ -25,7 +26,6 @@
     -c-series-in:     #3987e5;   /* chart: money in  (validated pair, dark surface) */
     -c-series-out:    #d95926;   /* chart: money out */
 
-    -fx-font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif;
     -fx-font-size: 13px;
     -fx-background-color: -c-bg;
     -fx-text-fill: -c-text;
@@ -56,29 +56,26 @@
 .view-subtitle { -fx-font-size: 13px; -fx-text-fill: -c-text-2; }
 .section-title, .card-title {
     -fx-font-size: 14px;
-    -fx-font-weight: 600;
+    -fx-font-weight: 700;
     -fx-text-fill: -c-text;
 }
 .section-title { -fx-padding: 0 0 2 0; }
 .form-label { -fx-font-size: 12px; -fx-text-fill: -c-text-2; }
 .muted-text { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
-.faint-text { -fx-text-fill: -c-text-3; -fx-font-size: 11px; }
-.header-label { -fx-font-size: 20px; -fx-font-weight: 700; -fx-text-fill: -c-text; }
+.faint-text { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
 
 .error-label, .error-message { -fx-text-fill: -c-bad; -fx-font-size: 12px; }
 .success-message { -fx-text-fill: -c-good; -fx-font-size: 12px; }
-.total-label { -fx-font-size: 15px; -fx-font-weight: 600; -fx-text-fill: -c-text; }
-.saved-label { -fx-font-size: 15px; -fx-font-weight: 600; -fx-text-fill: -c-good; }
-.overspent-label { -fx-text-fill: -c-bad; }
-.calc-hint { -fx-text-fill: -c-text-3; -fx-font-size: 11px; -fx-font-style: italic; }
+.calc-hint { -fx-text-fill: -c-text-3; -fx-font-size: 12px; -fx-font-style: italic; }
 
-.empty-state-label { -fx-text-fill: -c-text-2; -fx-font-size: 14px; -fx-font-weight: 600; }
+.empty-state-label { -fx-text-fill: -c-text-2; -fx-font-size: 14px; -fx-font-weight: 700; }
 .empty-state-hint { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
+.table-view .placeholder .button { -fx-translate-y: 8; }
 
 /* =====================================================================
    Surfaces: cards and panels
    ===================================================================== */
-.card, .panel-box {
+.card {
     -fx-background-color: -c-surface;
     -fx-background-radius: 12;
     -fx-border-color: -c-border;
@@ -94,74 +91,51 @@
     -fx-padding: 16 18;
     -fx-min-height: 104;
 }
-.kpi-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; -fx-font-weight: 600; }
+.kpi-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 .kpi-value { -fx-text-fill: -c-text; -fx-font-size: 24px; -fx-font-weight: 700; }
-.kpi-sub   { -fx-text-fill: -c-text-3; -fx-font-size: 11.5px; }
+.kpi-sub   { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
 .kpi-good  { -fx-text-fill: -c-good; }
 .kpi-bad   { -fx-text-fill: -c-bad; }
 
 /* Legacy card names still used on Analytics and Debts */
-.dashboard-card {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 12;
-    -fx-border-color: -c-border;
-    -fx-border-radius: 12;
-    -fx-padding: 14 16;
-}
-.dashboard-card-title { -fx-text-fill: -c-text-2; -fx-font-size: 12px; -fx-font-weight: 600; }
-.dashboard-card-value, .dashboard-card-value-field {
-    -fx-text-fill: -c-text;
-    -fx-font-size: 20px;
-    -fx-font-weight: 700;
-}
-.dashboard-card-subtitle, .dashboard-card-subtitle-field { -fx-text-fill: -c-text-3; -fx-font-size: 11.5px; }
-.dashboard-card-value-field, .dashboard-card-subtitle-field {
-    -fx-background-color: transparent;
-    -fx-border-color: transparent;
-    -fx-padding: 0;
-}
-.dashboard-card-value-field:focused, .dashboard-card-subtitle-field:focused {
-    -fx-background-color: transparent;
-    -fx-border-color: transparent;
-}
-.dashboard-positive { -fx-text-fill: -c-good; }
-.dashboard-negative { -fx-text-fill: -c-bad; }
-.dashboard-neutral  { -fx-text-fill: -c-warn; }
+
+.welcome { -fx-padding: 96 0; }
 
 /* =====================================================================
    Notices ("needs attention")
    ===================================================================== */
-.notice {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 10;
-    -fx-border-radius: 10;
-    -fx-border-color: -c-border;
-    -fx-padding: 12 16;
-}
-.notice-info { -fx-border-color: transparent transparent transparent -c-accent; -fx-border-width: 0 0 0 3; }
-.notice-warn { -fx-border-color: transparent transparent transparent -c-warn; -fx-border-width: 0 0 0 3; }
-.notice-title { -fx-font-weight: 600; -fx-text-fill: -c-text; }
+.notice { -fx-background-color: -c-surface-2; -fx-background-radius: 8; -fx-padding: 8 12; }
+.notice-title { -fx-font-weight: 700; -fx-text-fill: -c-text; }
 .notice-body  { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
-.notice-icon  { -fx-font-size: 16px; -fx-min-width: 22; -fx-alignment: center; }
-.notice-icon-info { -fx-text-fill: -c-accent; }
-.notice-icon-warn { -fx-text-fill: -c-warn; }
+.notice-icon {
+    -fx-min-width: 20; -fx-min-height: 20; -fx-max-width: 20; -fx-max-height: 20;
+    -fx-alignment: center;
+    -fx-background-radius: 10;
+    -fx-font-size: 12px;
+    -fx-font-weight: 700;
+}
+.notice-icon-info { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; }
+.notice-icon-warn { -fx-background-color: -c-warn-soft; -fx-text-fill: -c-warn; }
 
 /* Simple list rows inside cards (upcoming bills, "worth a look") */
 .list-row { -fx-padding: 6 0; -fx-border-color: -c-border transparent transparent transparent; }
+/* Check-up: a payment or transaction with what to do about it */
+.check-row { -fx-padding: 8 0; -fx-background-radius: 8; -fx-border-color: -c-border transparent transparent transparent; }
+.check-row.clickable:hover { -fx-background-color: -c-surface-2; -fx-background-insets: 0 -8 0 -8; }
+.check-row.clickable:focused { -fx-border-color: -c-accent; }
+.list-row-title { -fx-font-weight: 700; }
+.group-title { -fx-text-fill: -c-text; -fx-padding: 4 0 0 0; }
+.note-strong { -fx-text-fill: -c-warn; }
 .list-row-text { -fx-text-fill: -c-text; }
-.list-row-amount { -fx-text-fill: -c-text; -fx-font-weight: 600; }
+.list-row-amount { -fx-text-fill: -c-text; -fx-font-weight: 700; }
 .list-row-date { -fx-text-fill: -c-text-2; -fx-font-size: 12px; -fx-min-width: 52; }
-.list-row-icon { -fx-font-size: 14px; -fx-min-width: 18; }
-.list-row-icon-warn { -fx-text-fill: -c-warn; }
-.list-row-icon-bad { -fx-text-fill: -c-bad; }
 
 /* =====================================================================
    Category bars on the Overview
    ===================================================================== */
-.bar-row { -fx-padding: 2 0; -fx-cursor: hand; }
-.bar-name { -fx-text-fill: -c-text; -fx-font-weight: 600; }
-.bar-amount { -fx-text-fill: -c-text; -fx-font-weight: 600; }
-.bar-share { -fx-text-fill: -c-text-3; -fx-font-size: 11px; -fx-min-width: 34; -fx-alignment: center-right; }
+.bar-name { -fx-text-fill: -c-text; }
+.bar-amount { -fx-text-fill: -c-text; -fx-font-weight: 700; }
+.bar-share { -fx-text-fill: -c-text-3; -fx-font-size: 12px; -fx-min-width: 34; -fx-alignment: center-right; }
 .bar-track {
     -fx-background-color: -c-surface-2;
     -fx-background-radius: 4;
@@ -175,7 +149,7 @@
 .bar-fill-ok   { -fx-background-color: -c-good; }
 .bar-fill-near { -fx-background-color: -c-warn; }
 .bar-fill-over { -fx-background-color: -c-bad; }
-.bar-note { -fx-font-size: 11px; }
+.bar-note { -fx-font-size: 12px; -fx-text-fill: -c-text-3; }
 .bar-note-ok { -fx-text-fill: -c-text-3; }
 .bar-note-over { -fx-text-fill: -c-bad; }
 
@@ -190,7 +164,6 @@
     -fx-border-color: -c-border;
     -fx-padding: 7 14;
     -fx-font-size: 13px;
-    -fx-font-weight: 600;
     -fx-cursor: hand;
 }
 .button:hover, .toggle-button:hover, .menu-button:hover { -fx-background-color: -c-surface-3; }
@@ -199,23 +172,25 @@
 .button:disabled, .toggle-button:disabled, .menu-button:disabled { -fx-opacity: 0.45; }
 .menu-button .label { -fx-text-fill: -c-text; }
 .menu-button .arrow { -fx-background-color: -c-text-2; }
+.menu-button { -fx-padding: 0 6; }
+.menu-button > .label { -fx-padding: 7 6; }
 
-.accent-button, .primary-button, .success-button {
-    -fx-background-color: -c-accent;
+.accent-button, .primary-button {
+    -fx-background-color: -c-accent-strong;
     -fx-text-fill: white;
     -fx-border-color: transparent;
 }
-.accent-button:hover, .primary-button:hover, .success-button:hover { -fx-background-color: -c-accent-hover; }
-.accent-button:focused, .primary-button:focused, .success-button:focused { -fx-border-color: white; }
+.accent-button:hover, .primary-button:hover { -fx-background-color: -c-accent-strong-hover; }
+.accent-button:focused, .primary-button:focused { -fx-border-color: white; }
 
 .secondary-button { /* default look */ }
 
-.ghost-button, .help-button, .nav-arrow, .today-button, .profile-gear-button {
+.ghost-button, .nav-arrow, .today-button {
     -fx-background-color: transparent;
     -fx-border-color: transparent;
     -fx-text-fill: -c-text-2;
 }
-.ghost-button:hover, .help-button:hover, .nav-arrow:hover, .today-button:hover, .profile-gear-button:hover {
+.ghost-button:hover, .nav-arrow:hover, .today-button:hover {
     -fx-background-color: -c-surface-2;
     -fx-text-fill: -c-text;
 }
@@ -225,6 +200,7 @@
     -fx-text-fill: -c-bad;
     -fx-border-color: transparent;
 }
+.dialog-pane .button.danger-button { -fx-background-color: #c73e3b; -fx-text-fill: white; -fx-border-color: transparent; }
 .danger-button:hover { -fx-background-color: rgba(239, 100, 97, 0.24); }
 .ghost-danger-button {
     -fx-background-color: transparent;
@@ -306,7 +282,7 @@
     -fx-background-radius: 4;
     -fx-border-radius: 4;
 }
-.check-box:selected .box { -fx-background-color: -c-accent; -fx-border-color: -c-accent; }
+.check-box:selected .box { -fx-background-color: -c-accent-strong; -fx-border-color: -c-accent; }
 .check-box:selected .mark { -fx-background-color: white; }
 .radio-button { -fx-text-fill: -c-text; }
 
@@ -317,15 +293,14 @@
     -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.5), 16, 0, 0, 6);
 }
 .date-picker-popup .month-year-pane { -fx-background-color: -c-surface; }
-.date-picker-popup .spinner .label, .date-picker-popup .month-year-pane .label { -fx-text-fill: -c-text; -fx-font-weight: 600; }
+.date-picker-popup .spinner .label, .date-picker-popup .month-year-pane .label { -fx-text-fill: -c-text; }
 .date-picker-popup .spinner .button { -fx-background-color: transparent; -fx-border-color: transparent; }
 .date-picker-popup .spinner .left-arrow, .date-picker-popup .spinner .right-arrow { -fx-background-color: -c-text-2; }
-.date-picker-popup .calendar-grid { -fx-background-color: -c-surface; }
 .date-picker-popup .day-name-cell { -fx-text-fill: -c-text-3; }
 .date-picker-popup .date-cell { -fx-background-color: transparent; -fx-text-fill: -c-text; }
 .date-picker-popup .date-cell:hover { -fx-background-color: -c-surface-2; }
 .date-picker-popup .today { -fx-border-color: -c-accent; -fx-border-radius: 4; }
-.date-picker-popup .selected { -fx-background-color: -c-accent; -fx-text-fill: white; -fx-background-radius: 4; }
+.date-picker-popup .selected { -fx-background-color: -c-accent-strong; -fx-text-fill: white; -fx-background-radius: 4; }
 .date-picker-popup .previous-month, .date-picker-popup .next-month { -fx-text-fill: -c-text-3; }
 
 /* =====================================================================
@@ -351,8 +326,7 @@
 }
 .table-view .column-header .label {
     -fx-text-fill: -c-text-3;
-    -fx-font-size: 11.5px;
-    -fx-font-weight: 600;
+    -fx-font-size: 12px;
     -fx-alignment: center-left;
 }
 .table-view .column-header .arrow { -fx-background-color: -c-text-3; }
@@ -366,16 +340,38 @@
 .table-row-cell:hover:filled { -fx-background-color: -c-surface-2; }
 .table-row-cell:selected, .table-row-cell:selected:hover { -fx-background-color: -c-accent-soft; }
 .table-cell { -fx-text-fill: -c-text; -fx-padding: 0 8; -fx-alignment: center-left; }
-.table-row-cell:selected .table-cell { -fx-text-fill: -c-text; }
+.table-row-cell:selected .table-cell { -fx-text-fill: -c-text; -fx-border-color: transparent; }
 .table-view .placeholder .label { -fx-text-fill: -c-text-3; }
-.amount-column .table-cell, .table-cell.amount-column { -fx-alignment: center-right; }
+.table-cell.amount-column { -fx-alignment: center-right; }
+.table-view .column-header.amount-column .label { -fx-alignment: center-right; }
+.category-pill {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-padding: 3 8;
+    -fx-translate-x: -8;
+}
+.category-pill:hover { -fx-background-color: -c-surface-3; }
+.category-missing { -fx-text-fill: -c-warn; }
+.excluded-row .category-pill { -fx-text-fill: -c-text-3; }
+.receipt-button {
+    -fx-min-width: 11; -fx-min-height: 14; -fx-max-width: 11; -fx-max-height: 14;
+    -fx-padding: 0;
+    -fx-background-color: -c-text-2;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent;
+    -fx-shape: "M2,0 L14,0 L14,16 L12,14 L10,16 L8,14 L6,16 L4,14 L2,16 Z";
+}
+.receipt-button:hover { -fx-background-color: -c-accent; }
+.selection-bar { -fx-background-color: -c-surface-3; -fx-background-radius: 10; -fx-padding: 8 8 8 16; }
+.selection-label { -fx-font-weight: 700; }
 
+/* Colour marks only the amount, so the rest stays easy to read. */
+.income-row .amount-column { -fx-text-fill: -c-good; }
+.refund-row .amount-column { -fx-text-fill: #b99cf2; }
 .excluded-row .table-cell { -fx-text-fill: -c-text-3; }
-.income-row .table-cell { -fx-text-fill: -c-good; }
-.refund-row .table-cell { -fx-text-fill: #b99cf2; }
-.uncategorized-row { -fx-background-color: rgba(242, 184, 75, 0.05); }
 .duplicate-row .table-cell { -fx-text-fill: -c-text-3; }
-.editable-table .table-cell:hover { -fx-cursor: hand; }
 
 .check-box-table-cell .check-box .box { -fx-background-color: -c-surface-2; }
 
@@ -412,7 +408,7 @@
     -fx-padding: 12 16;
 }
 .titled-pane:expanded > .title { -fx-background-radius: 12 12 0 0; -fx-border-radius: 12 12 0 0; }
-.titled-pane > .title > .text { -fx-fill: -c-text; -fx-font-weight: 600; -fx-font-size: 14px; }
+.titled-pane > .title > .text { -fx-fill: -c-text; -fx-font-weight: 700; -fx-font-size: 14px; }
 .titled-pane > .title > .arrow-button > .arrow { -fx-background-color: -c-text-2; }
 .titled-pane > .content {
     -fx-background-color: -c-surface;
@@ -421,7 +417,6 @@
     -fx-border-radius: 0 0 12 12;
     -fx-padding: 16 20;
 }
-.form-titled-pane > .content > .panel-box { -fx-border-color: transparent; -fx-padding: 0; }
 
 /* =====================================================================
    Tabs
@@ -439,7 +434,7 @@
     -fx-border-color: transparent;
     -fx-border-width: 0 0 2 0;
 }
-.tab-pane .tab .tab-label { -fx-text-fill: -c-text-2; -fx-font-weight: 600; }
+.tab-pane .tab .tab-label { -fx-text-fill: -c-text-2; }
 .tab-pane .tab:hover .tab-label { -fx-text-fill: -c-text; }
 .tab-pane .tab:selected { -fx-border-color: transparent transparent -c-accent transparent; }
 .tab-pane .tab:selected .tab-label { -fx-text-fill: -c-text; }
@@ -452,14 +447,14 @@
    ===================================================================== */
 .chart { -fx-background-color: transparent; -fx-padding: 6; }
 .chart-content { -fx-padding: 6; }
-.chart-title { -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 600; }
+.chart-title { -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 700; }
 .chart-subtitle { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 .chart-plot-background { -fx-background-color: transparent; }
 .chart-vertical-grid-lines { -fx-stroke: transparent; }
 .chart-horizontal-grid-lines { -fx-stroke: -c-border; -fx-stroke-dash-array: 2 4; }
 .chart-vertical-zero-line, .chart-horizontal-zero-line { -fx-stroke: -c-border-strong; }
 .chart-alternative-row-fill, .chart-alternative-column-fill { -fx-fill: transparent; -fx-stroke: transparent; }
-.axis { -fx-tick-label-fill: -c-text-3; -fx-font-size: 11px; }
+.axis { -fx-tick-label-fill: -c-text-3; -fx-font-size: 12px; }
 .axis-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 .axis-tick-mark, .axis-minor-tick-mark { -fx-stroke: transparent; }
 .axis { -fx-border-color: transparent; }
@@ -470,12 +465,12 @@
 .chart-legend-item { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 .chart-legend-item-symbol { -fx-background-radius: 3; -fx-padding: 5; }
 .custom-chart-legend { -fx-background-color: transparent; }
-.chart-pie-label { -fx-fill: -c-text-2; -fx-font-size: 11px; }
+.chart-pie-label { -fx-fill: -c-text-2; -fx-font-size: 12px; }
 .chart-pie-label-line { -fx-stroke: -c-border-strong; }
 .chart-pie { -fx-border-color: -c-surface; -fx-border-width: 2; }
 .chart-bar { -fx-background-radius: 4 4 0 0; }
 .chart-series-line { -fx-stroke-width: 2px; }
-.chart-empty-title { -fx-text-fill: -c-text-2; -fx-font-size: 14px; -fx-font-weight: 600; }
+.chart-empty-title { -fx-text-fill: -c-text-2; -fx-font-size: 14px; -fx-font-weight: 700; }
 .chart-empty-hint { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
 
 /* Overview trend: money in (slot 1) vs money out (slot 2) */
@@ -487,9 +482,9 @@
 .projection-area-chart .default-color0.chart-series-area-fill { -fx-fill: rgba(57, 135, 229, 0.18); }
 .projection-area-chart .default-color1.chart-series-area-fill { -fx-fill: rgba(217, 89, 38, 0.12); }
 .projection-header { -fx-spacing: 6; }
-.projection-period-label { -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 600; }
-.projection-method-label { -fx-text-fill: -c-text-3; -fx-font-size: 11.5px; }
-.projection-trend-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; -fx-font-weight: 600; }
+.projection-period-label { -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 700; }
+.projection-method-label { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
+.projection-trend-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 
 /* =====================================================================
    Progress bars
@@ -508,7 +503,7 @@
 }
 .progress-indicator { -fx-progress-color: -c-accent; }
 .progress-done > .bar { -fx-background-color: -c-good; }
-.card-footer { -fx-text-fill: -c-text-2; -fx-font-weight: 600; -fx-padding: 6 0 0 0; }
+.card-footer { -fx-text-fill: -c-text-2; -fx-padding: 6 0 0 0; }
 
 /* =====================================================================
    Menus, tooltips, dialogs
@@ -549,19 +544,18 @@
     -fx-background-color: -c-surface;
     -fx-padding: 18 20 8 20;
 }
-.dialog-pane > .header-panel .label { -fx-text-fill: -c-text; -fx-font-size: 15px; -fx-font-weight: 600; }
+.dialog-pane > .header-panel .label { -fx-text-fill: -c-text; -fx-font-size: 15px; -fx-font-weight: 700; }
 .dialog-pane > .content { -fx-padding: 10 20; }
-.dialog-pane > .content.label, .dialog-pane .content .label { -fx-text-fill: -c-text-2; }
+.dialog-pane > .content.label { -fx-text-fill: -c-text-2; }
 .dialog-pane > .button-bar > .container { -fx-padding: 10 20 16 20; }
 .dialog-pane .button { -fx-min-width: 80; }
-.dialog-pane .button:default { -fx-background-color: -c-accent; -fx-text-fill: white; -fx-border-color: transparent; }
+.dialog-pane .button:default { -fx-background-color: -c-accent-strong; -fx-text-fill: white; -fx-border-color: transparent; }
 .dialog-pane .graphic-container { -fx-padding: 0 8 0 0; }
 .dialog-pane > .expandable-content { -fx-padding: 0 20 10 20; }
 .dialog-pane .details-button { -fx-text-fill: -c-accent; }
 
 .separator .line { -fx-border-color: -c-border; -fx-border-width: 1 0 0 0; }
 .separator:vertical .line { -fx-border-width: 0 1 0 0; }
-.toolbar-separator .line { -fx-border-color: -c-border; }
 
 /* =====================================================================
    App frame: toolbar, sidebar, status bar, toast
@@ -570,37 +564,77 @@
     -fx-background-color: -c-bg;
     -fx-border-color: transparent transparent -c-border transparent;
     -fx-min-height: 52;
+    -fx-padding: 8 32 8 24;
 }
-.period-display {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 10;
-    -fx-border-color: -c-border;
-    -fx-border-radius: 10;
-}
-.period-combo {
+.period-picker { -fx-spacing: 2; }
+.period-button {
     -fx-background-color: transparent;
     -fx-border-color: transparent;
-    -fx-font-weight: 600;
+    -fx-font-size: 15px;
+    -fx-font-weight: 700;
+    -fx-padding: 6 10;
 }
-.period-combo .list-cell { -fx-font-weight: 600; }
-.nav-arrow { -fx-font-size: 11px; -fx-padding: 6 10; }
-.profile-combo { -fx-pref-width: 150; }
+.period-button:hover { -fx-background-color: -c-surface-2; }
+.period-arrow {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-text-fill: -c-text-2;
+    -fx-font-size: 18px;
+    -fx-padding: 2 10 4 10;
+}
+.period-arrow:hover { -fx-background-color: -c-surface-2; -fx-text-fill: -c-text; }
+
+/* Panels that float over the window: the month calendar and the category list */
+.popover {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 10;
+    -fx-border-color: -c-border-strong;
+    -fx-border-radius: 10;
+    -fx-padding: 12;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.5), 18, 0, 0, 6);
+}
+.popover .list-view { -fx-background-color: transparent; -fx-border-color: transparent; }
+/* Months with transactions are bright; empty ones are faint. */
+.month-cell { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text-3; -fx-min-width: 64; }
+.month-cell-data { -fx-text-fill: -c-text; -fx-font-weight: 700; }
+.month-cell-selected, .month-cell-selected:hover { -fx-background-color: -c-accent-strong; -fx-text-fill: white; }
+
+.icon-button { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text-2; -fx-min-width: 34; -fx-min-height: 34; -fx-padding: 6; }
+.icon-button:hover { -fx-background-color: -c-surface-2; -fx-text-fill: -c-text; }
+.tool-icon {
+    -fx-min-width: 15; -fx-min-height: 13; -fx-max-width: 15; -fx-max-height: 13;
+    -fx-background-color: -c-text-2;
+}
+.icon-button:hover .tool-icon { -fx-background-color: -c-text; }
+.icon-undo { -fx-shape: "M6,2 L1,6 L6,10 L6,7.2 L10,7.2 A2.8,2.8 0 0 1 10,12.8 L5,12.8 L5,15 L10,15 A5,5 0 0 0 10,5 L6,5 Z"; }
+.icon-redo { -fx-shape: "M10,2 L15,6 L10,10 L10,7.2 L6,7.2 A2.8,2.8 0 0 0 6,12.8 L11,12.8 L11,15 L6,15 A5,5 0 0 1 6,5 L10,5 Z"; }
+.key-hint {
+    -fx-background-color: -c-surface-2;
+    -fx-background-radius: 6;
+    -fx-border-color: -c-border-strong;
+    -fx-border-radius: 6;
+    -fx-padding: 3 8;
+}
+.save-problem { -fx-background-color: -c-bad-soft; -fx-text-fill: -c-bad; -fx-font-weight: 700; -fx-padding: 8 16; }
+
+.profile-menu { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 6 4; -fx-alignment: center-left; }
+.profile-menu:hover { -fx-background-color: -c-surface; }
 
 .sidebar-nav {
     -fx-background-color: -c-sidebar;
     -fx-border-color: transparent -c-border transparent transparent;
     -fx-spacing: 2;
+    -fx-padding: 16 8 8 8;
     -fx-pref-width: 196;
     -fx-min-width: 196;
     -fx-max-width: 196;
 }
 .app-brand { -fx-text-fill: -c-text; -fx-font-size: 15px; -fx-font-weight: 700; -fx-padding: 4 12 14 12; }
-.nav-section { -fx-text-fill: -c-text-3; -fx-font-size: 11px; -fx-font-weight: 600; -fx-padding: 12 12 4 12; }
+.nav-section { -fx-text-fill: -c-text-3; -fx-font-size: 12px; -fx-padding: 12 12 4 12; }
 .sidebar-nav-button {
     -fx-background-color: transparent;
     -fx-text-fill: -c-text-2;
     -fx-font-size: 13.5px;
-    -fx-font-weight: 600;
     -fx-padding: 9 12;
     -fx-background-radius: 8;
     -fx-border-color: transparent;
@@ -624,29 +658,22 @@
 .nav-icon-expenses  { -fx-shape: "M0,1 L16,1 L16,4 L0,4 Z M0,7 L16,7 L16,10 L0,10 Z M0,13 L16,13 L16,16 L0,16 Z"; }
 .nav-icon-recurring { -fx-shape: "M1,2 L9,2 L9,0 L14,3 L9,6 L9,4 L1,4 Z M15,12 L7,12 L7,10 L2,13 L7,16 L7,14 L15,14 Z"; }
 .nav-icon-import    { -fx-shape: "M6,0 L10,0 L10,7 L13,7 L8,12 L3,7 L6,7 Z M1,14 L15,14 L15,16 L1,16 Z"; }
+.nav-icon-checkup   { -fx-shape: "M6.5,0 A6.5,6.5 0 1 0 10.4,11.7 L14.6,16 L16,14.6 L11.7,10.4 A6.5,6.5 0 0 0 6.5,0 Z M6.5,2 A4.5,4.5 0 1 1 6.5,11 A4.5,4.5 0 1 1 6.5,2 Z"; }
 .nav-icon-analytics { -fx-shape: "M0,9 L4,9 L4,16 L0,16 Z M6,4 L10,4 L10,16 L6,16 Z M12,0 L16,0 L16,16 L12,16 Z"; }
 .nav-icon-debts     { -fx-shape: "M0,3 L16,3 L16,5 L0,5 Z M0,7 L16,7 L16,13 L0,13 Z"; }
 .nav-icon-settings  { -fx-shape: "M0,2 L16,2 L16,3.5 L0,3.5 Z M3,0.5 L6,0.5 L6,5 L3,5 Z M0,7.25 L16,7.25 L16,8.75 L0,8.75 Z M9,5.75 L12,5.75 L12,10.25 L9,10.25 Z M0,12.5 L16,12.5 L16,14 L0,14 Z M5,11 L8,11 L8,15.5 L5,15.5 Z"; }
 
-.status-bar {
-    -fx-background-color: -c-sidebar;
-    -fx-border-color: -c-border transparent transparent transparent;
-    -fx-min-height: 28;
-}
-.status-text { -fx-text-fill: -c-text-3; -fx-font-size: 11.5px; }
-.status-hint { -fx-text-fill: -c-text-3; -fx-font-size: 11px; }
-
 .toast {
     -fx-background-color: #2b3036;
-    -fx-text-fill: -c-text;
-    -fx-font-size: 13px;
-    -fx-font-weight: 600;
-    -fx-padding: 10 18;
+    -fx-padding: 8 16;
+    -fx-min-height: 40;
     -fx-background-radius: 10;
     -fx-border-color: -c-border-strong;
     -fx-border-radius: 10;
     -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.55), 18, 0, 0, 6);
 }
+.toast-action { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: #8db7fb; -fx-font-weight: 700; -fx-padding: 4 8; }
+.toast-action:hover { -fx-background-color: -c-surface-3; }
 
 /* =====================================================================
    Import screen
@@ -661,7 +688,7 @@
     -fx-padding: 26;
 }
 .drop-zone-active { -fx-background-color: -c-accent-soft; -fx-border-color: -c-accent; }
-.drop-title { -fx-text-fill: -c-text; -fx-font-size: 16px; -fx-font-weight: 600; }
+.drop-title { -fx-text-fill: -c-text; -fx-font-size: 16px; -fx-font-weight: 700; }
 .drop-hint { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
 .drop-icon {
     -fx-background-color: -c-accent;
@@ -686,8 +713,8 @@
 .badge {
     -fx-background-radius: 10;
     -fx-padding: 2 9;
-    -fx-font-size: 11.5px;
-    -fx-font-weight: 600;
+    -fx-font-size: 12px;
+    -fx-font-weight: 700;
 }
 .badge-good    { -fx-background-color: -c-good-soft; -fx-text-fill: -c-good; }
 .badge-warn    { -fx-background-color: -c-warn-soft; -fx-text-fill: -c-warn; }
@@ -707,31 +734,12 @@
 /* =====================================================================
    Misc
    ===================================================================== */
-.filter-fields-box {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 10;
-    -fx-border-color: -c-border;
-    -fx-border-radius: 10;
-    -fx-padding: 10 14;
-}
-.detail-bar {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 8;
-    -fx-border-color: -c-border;
-    -fx-border-radius: 8;
-}
-.detail-text-field {
-    -fx-background-color: transparent;
-    -fx-border-color: transparent;
-    -fx-text-fill: -c-text-2;
-}
-.detail-text-field:focused { -fx-background-color: transparent; -fx-border-color: transparent; }
 
-.tag-chip {
+.tag-badge {
     -fx-background-color: -c-surface-3;
     -fx-background-radius: 10;
     -fx-padding: 1 8;
-    -fx-font-size: 11px;
+    -fx-font-size: 12px;
     -fx-text-fill: -c-text-2;
 }
 
@@ -815,16 +823,13 @@
 .projection-trend-label.trend-flat { -fx-text-fill: -c-text-2; }
 
 /* Debts */
-.table-cell.paid-off-cell { -fx-text-fill: -c-good; -fx-font-weight: 700; }
-.debt-progress { -fx-pref-height: 10; }
-.debt-progress > .bar { -fx-padding: 3; }
-.debt-progress-done > .bar { -fx-background-color: -c-good; }
+
 .table-row-cell:paid { -fx-background-color: -c-good-soft; }
 .card-titled-pane { -fx-padding: 0; }
 
 /* === Dialogs & calendar === */
 .cal-month-label { -fx-text-fill: -c-text; -fx-font-size: 18px; -fx-font-weight: bold; }
-.cal-weekday { -fx-text-fill: -c-text-2; -fx-font-size: 11px; -fx-font-weight: bold; }
+.cal-weekday { -fx-text-fill: -c-text-2; -fx-font-size: 12px; -fx-font-weight: bold; }
 .cal-day {
     -fx-background-color: -c-good-soft; -fx-background-radius: 4;
     -fx-border-color: -c-border; -fx-border-width: 1; -fx-border-radius: 4;
@@ -840,17 +845,8 @@
 .cal-balance { -fx-text-fill: -c-text-2; -fx-font-size: 9px; }
 .cal-balance.cal-balance-negative { -fx-text-fill: -c-bad; }
 
-.tag-chip {
-    -fx-background-color: -c-accent-soft; -fx-padding: 5 12; -fx-background-radius: 16;
-    -fx-border-color: -c-border-strong; -fx-border-radius: 16; -fx-border-width: 1; -fx-cursor: hand;
-}
-.tag-chip.tag-chip-selected { -fx-background-color: -c-accent; -fx-border-color: -c-accent; }
-.tag-chip-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
-.tag-chip-selected .tag-chip-label { -fx-text-fill: -c-text; }
-
-.goal-progress > .bar { -fx-background-color: -c-accent; }
-.goal-progress.goal-progress-done > .bar { -fx-background-color: -c-good; }
-.goal-progress-label { -fx-text-fill: -c-text; -fx-font-size: 11px; }
+.tag-chip { -fx-background-radius: 16; -fx-border-radius: 16; -fx-padding: 4 12; }
+.tag-chip:selected { -fx-background-color: -c-accent-strong; -fx-text-fill: white; -fx-border-color: transparent; }
 
 .tab.tab-income .tab-label { -fx-text-fill: -c-good; }
 .tab.tab-recurring .tab-label { -fx-text-fill: -c-warn; }
@@ -860,6 +856,20 @@
 
 /* Hover read-outs on charts, and anything that can be clicked */
 .chart-hover-tip { -fx-font-size: 12.5px; -fx-line-spacing: 2px; -fx-padding: 9 12; }
-.clickable, .bar-row { -fx-cursor: hand; }
-.bar-row:hover { -fx-background-color: -c-surface-2; }
-.bar-row { -fx-background-radius: 8; -fx-padding: 4 6; }
+.clickable { -fx-cursor: hand; }
+.bar-row { -fx-background-radius: 8; -fx-padding: 4 0; }
+.bar-row.clickable:hover { -fx-background-color: -c-surface-2; -fx-background-insets: 0 -8 0 -8; }
+.bar-row.clickable:focused { -fx-border-color: -c-accent; -fx-border-radius: 8; -fx-border-insets: 0 -8 0 -8; }
+.kpi-card.clickable:hover { -fx-background-color: -c-surface-2; }
+.kpi-card.clickable:focused { -fx-border-color: -c-accent; }
+
+/* Quiet buttons inside lists */
+.button.disclosure { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text-2; -fx-padding: 4 0; }
+.button.disclosure:hover { -fx-background-color: transparent; -fx-text-fill: -c-text; }
+.more-button.menu-button { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 7 2; }
+.more-button:hover { -fx-background-color: -c-surface-3; }
+.more-button .label { -fx-padding: 0; }
+
+/* While a receipt is being read */
+.busy-overlay { -fx-background-color: rgba(0, 0, 0, 0.45); }
+.busy-box { -fx-background-color: -c-surface; -fx-background-radius: 12; -fx-padding: 32; }

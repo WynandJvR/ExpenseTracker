@@ -10,12 +10,12 @@
             fx:controller="com.wyn.expensetracker.ImportController"
             fitToWidth="true" hbarPolicy="NEVER" styleClass="scroll-pane"
             visible="false" managed="false">
-    <VBox spacing="20" styleClass="content-view">
-        <padding><Insets top="28" right="32" bottom="28" left="32"/></padding>
+    <VBox spacing="16" styleClass="content-view">
+        <padding><Insets top="24" right="32" bottom="32" left="32"/></padding>
 
         <VBox spacing="4">
             <Label text="Import" styleClass="view-title"/>
-            <Label text="Add your bank statements and everything else happens automatically: transactions are checked against the statement balances, transfers between your own accounts are set aside, and spending is categorised."
+            <Label text="Add your bank statements. Spending is categorised and transfers between your own accounts are left out for you."
                    styleClass="view-subtitle" wrapText="true"/>
         </VBox>
 
@@ -41,12 +41,12 @@
             <Region styleClass="folder-icon" minWidth="28" minHeight="28" maxWidth="28" maxHeight="28"/>
             <VBox spacing="2" HBox.hgrow="ALWAYS">
                 <Label text="Statements folder" styleClass="card-title"/>
-                <Label fx:id="folderLabel" text="Not set — pick the folder where you save your statements and new ones will be imported every time the app opens."
+                <Label fx:id="folderLabel" text=""
                        styleClass="muted-text" wrapText="true"/>
             </VBox>
-            <Button fx:id="scanNowButton" text="Check now" styleClass="secondary-button" onAction="#handleScanNow"/>
-            <Button fx:id="chooseFolderButton" text="Choose folder…" styleClass="secondary-button" onAction="#handleChooseFolder"/>
-            <Button fx:id="clearFolderButton" text="Stop" styleClass="ghost-button" onAction="#handleClearFolder">
+            <Button minWidth="-Infinity" fx:id="scanNowButton" text="Check now" styleClass="secondary-button" onAction="#handleScanNow"/>
+            <Button minWidth="-Infinity" fx:id="chooseFolderButton" text="Choose folder…" styleClass="secondary-button" onAction="#handleChooseFolder"/>
+            <Button minWidth="-Infinity" fx:id="clearFolderButton" text="Stop" styleClass="ghost-button" onAction="#handleClearFolder">
                 <tooltip><Tooltip text="Stop importing from this folder automatically"/></tooltip>
             </Button>
         </HBox>
@@ -77,7 +77,7 @@
                 <Label text="Receipts" styleClass="card-title"/>
                 <Label text="Photograph a till slip to add its line items (uses on-device text recognition)." styleClass="muted-text" wrapText="true"/>
             </VBox>
-            <Button text="Scan receipt…" styleClass="secondary-button" onAction="#handleScanReceipt"/>
+            <Button minWidth="-Infinity" text="Scan receipt…" styleClass="secondary-button" onAction="#handleScanReceipt"/>
         </HBox>
 
         <!-- Rules -->
@@ -98,7 +98,7 @@
                 </TableView>
                 <HBox spacing="10">
                     <Button text="Add rule…" styleClass="secondary-button" onAction="#handleAddRule"/>
-                    <Button text="Remove" styleClass="ghost-danger-button" onAction="#handleRemoveRule"/>
+                    <Button fx:id="removeRuleButton" text="Remove" styleClass="ghost-danger-button" onAction="#handleRemoveRule"/>
                     <Region HBox.hgrow="ALWAYS"/>
                     <Button text="Re-apply to uncategorised" styleClass="secondary-button" onAction="#handleRecategorize">
                         <tooltip><Tooltip text="Run your rules and the built-in merchant list over every uncategorised transaction"/></tooltip>

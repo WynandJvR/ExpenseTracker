@@ -49,12 +49,12 @@ class DataRound5Test {
     @Test
     void tagWithQuoteRoundTripsWithoutCorruptingTheRow() throws IOException {
         Expense e = new Expense(12.5, "Tech", LocalDate.of(2025, 3, 1), "Screen");
-        e.getTags().add("24\" monitor"); // bypass sanitising: legacy in-memory tag
-        e.getTags().add("work");
+        e.addTag("24\" monitor");
+        e.addTag("work");
         e.setCurrency("USD");
         e.setReceiptPath("r1.png");
         RecurringExpense rec = monthly();
-        rec.getTags().add("a\"b");
+        rec.addTag("a\"b");
         rec.setCurrency("EUR");
         String id = rec.getId();
 
@@ -222,9 +222,8 @@ class DataRound5Test {
         assertEquals(LocalDate.of(2025, 9, 1),
             RecurringController.firstDateAfterImports(RecurrenceType.MONTHLY, LocalDate.of(2025, 8, 1), ledger));
 
-        RecurringPatternDetector.DetectedPattern p = new RecurringPatternDetector.DetectedPattern(
-            "HYBRID SUB", "Subs", 99, RecurrenceType.MONTHLY, LocalDate.of(2025, 3, 1), new ArrayList<>(ledger.subList(0, 6)));
-        RecurringExpense t = RecurringController.templateFromPattern(p, ledger);
+        Subscription p = SubscriptionFinder.find(ledger, new CurrencyManager()).get(0);
+        RecurringExpense t = RecurringController.templateFrom(p, ledger);
         assertEquals(LocalDate.of(2025, 9, 1), t.getDate());
         assertEquals(99, t.getAmount(), 0.001);
 
@@ -239,20 +238,19 @@ class DataRound5Test {
     }
 
     @Test
-    void patternTemplateKeepsCurrencyRefundAndTags() {
+    void subscriptionTemplateKeepsCurrencyAndTags() {
         List<Expense> ledger = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
             Expense e = new Expense(20, "Subs", START.plusMonths(i), "CLOUD");
             e.setCurrency("USD");
-            e.setRefund(true);
             e.addTag("cloud");
             ledger.add(e);
         }
-        RecurringPatternDetector.DetectedPattern p = new RecurringPatternDetector.DetectedPattern(
-            "CLOUD", "Subs", 20, RecurrenceType.MONTHLY, START, new ArrayList<>(ledger));
-        RecurringExpense t = RecurringController.templateFromPattern(p, ledger);
+        CurrencyManager cm = new CurrencyManager();
+        cm.setExchangeRates(Map.of("USD", 18.0));
+        RecurringExpense t = RecurringController.templateFrom(SubscriptionFinder.find(ledger, cm).get(0), ledger);
+        assertEquals(20, t.getAmount(), 0.001);
         assertEquals("USD", t.getCurrency());
-        assertTrue(t.isRefund());
         assertEquals(Set.of("cloud"), t.getTags());
     }
 

@@ -5,124 +5,79 @@
 <?import javafx.scene.control.cell.PropertyValueFactory?>
 <?import javafx.scene.layout.*?>
 
-<ScrollPane xmlns="http://javafx.com/javafx"
-            xmlns:fx="http://javafx.com/fxml"
-            fx:controller="com.wyn.expensetracker.ExpensesController"
-            fitToWidth="true" fitToHeight="true" hbarPolicy="NEVER" styleClass="scroll-pane"
-            visible="false" managed="false">
-    <VBox spacing="16" styleClass="content-view">
-        <padding><Insets top="28" right="32" bottom="28" left="32"/></padding>
+<!-- Not in a ScrollPane: the table scrolls, so the filters and actions stay in reach. -->
+<VBox xmlns="http://javafx.com/javafx"
+      xmlns:fx="http://javafx.com/fxml"
+      fx:controller="com.wyn.expensetracker.ExpensesController"
+      spacing="16" styleClass="content-view" visible="false" managed="false">
+    <padding><Insets top="24" right="32" bottom="24" left="32"/></padding>
 
-        <HBox alignment="CENTER_LEFT" spacing="10">
-            <VBox spacing="4" HBox.hgrow="ALWAYS">
-                <Label text="Transactions" styleClass="view-title"/>
-                <Label fx:id="viewSummaryLabel" text="" styleClass="view-subtitle"/>
-            </VBox>
-            <MenuButton text="Export" styleClass="secondary-button">
-                <items>
-                    <MenuItem text="Everything to Excel…" onAction="#handleExport"/>
-                    <MenuItem text="This view to Excel…" onAction="#handleExportFiltered"/>
-                </items>
-            </MenuButton>
-            <Button fx:id="toggleAddButton" text="+ Add transaction" styleClass="accent-button" onAction="#handleToggleAddForm"/>
-        </HBox>
-
-        <!-- Add form (collapsed until needed; Ctrl+N opens it) -->
-        <TitledPane fx:id="addExpensePane" text="New transaction" expanded="false" styleClass="card-titled-pane"
-                    visible="false" managed="false">
-            <VBox spacing="12">
-                <HBox spacing="14">
-                    <VBox spacing="5" HBox.hgrow="ALWAYS">
-                        <Label text="Amount" styleClass="form-label"/>
-                        <HBox spacing="6">
-                            <ComboBox fx:id="currencyCodeCombo" prefWidth="90"/>
-                            <TextField fx:id="amountField" promptText="0.00" HBox.hgrow="ALWAYS"/>
-                        </HBox>
-                    </VBox>
-                    <VBox spacing="5" HBox.hgrow="ALWAYS">
-                        <Label text="Category" styleClass="form-label"/>
-                        <ComboBox fx:id="categoryCombo" promptText="Choose or type a new one" maxWidth="Infinity"/>
-                    </VBox>
-                    <VBox spacing="5" HBox.hgrow="ALWAYS">
-                        <Label text="Date" styleClass="form-label"/>
-                        <DatePicker fx:id="datePicker" maxWidth="Infinity"/>
-                    </VBox>
-                </HBox>
-                <VBox spacing="5">
-                    <Label text="Description (optional)" styleClass="form-label"/>
-                    <TextField fx:id="descriptionField" promptText="e.g. Lunch with Sam" onAction="#handleAddExpense"/>
-                </VBox>
-                <HBox spacing="10" alignment="CENTER_LEFT">
-                    <Button fx:id="addButton" text="Add" styleClass="accent-button" onAction="#handleAddExpense"/>
-                    <Region HBox.hgrow="ALWAYS"/>
-                    <Button text="New category…" styleClass="ghost-button" onAction="#handleAddCategory"/>
-                    <Button text="Remove category…" styleClass="ghost-button" onAction="#handleRemoveCategory"/>
-                </HBox>
-            </VBox>
-        </TitledPane>
-
-        <!-- Filters -->
-        <VBox spacing="10">
-            <HBox spacing="10" alignment="CENTER_LEFT">
-                <TextField fx:id="searchField" promptText="Search description, category, amount…" styleClass="search-field" HBox.hgrow="ALWAYS"/>
-                <HBox styleClass="segmented">
-                    <ToggleButton fx:id="scopeMonthToggle" text="This month" styleClass="segment,segment-first" selected="true"/>
-                    <ToggleButton fx:id="scopeAllToggle" text="All time" styleClass="segment,segment-last"/>
-                </HBox>
-                <ComboBox fx:id="filterKindCombo" prefWidth="130"/>
-                <ComboBox fx:id="filterCategoryCombo" promptText="All categories" prefWidth="170"/>
-                <Button fx:id="filterToggleButton" text="More" styleClass="ghost-button" onAction="#handleToggleFilters"/>
-            </HBox>
-            <HBox fx:id="filterFieldsBox" spacing="10" alignment="CENTER_LEFT" visible="false" managed="false" styleClass="filter-fields-box">
-                <Label text="Amount from" styleClass="form-label"/>
-                <TextField fx:id="filterMinAmount" promptText="0" prefWidth="90"/>
-                <Label text="to" styleClass="form-label"/>
-                <TextField fx:id="filterMaxAmount" promptText="any" prefWidth="90"/>
-                <Label text="Tag" styleClass="form-label"/>
-                <ComboBox fx:id="filterTagCombo" promptText="All tags" prefWidth="140"/>
-                <Region HBox.hgrow="ALWAYS"/>
-                <Button text="Clear filters" styleClass="ghost-button" onAction="#handleClearFilters"/>
-            </HBox>
+    <HBox alignment="CENTER_LEFT" spacing="8">
+        <VBox spacing="4" HBox.hgrow="ALWAYS">
+            <Label text="Transactions" styleClass="view-title"/>
+            <Label fx:id="viewSummaryLabel" styleClass="view-subtitle"/>
         </VBox>
+        <MenuButton minWidth="-Infinity" text="Export" styleClass="secondary-button">
+            <items>
+                <MenuItem text="Everything to Excel…" onAction="#handleExport"/>
+                <MenuItem text="This view to Excel…" onAction="#handleExportFiltered"/>
+            </items>
+        </MenuButton>
+    </HBox>
 
-        <!-- Table -->
-        <TableView fx:id="expenseTable" styleClass="table-view,editable-table" VBox.vgrow="ALWAYS" minHeight="320">
-            <columns>
-                <TableColumn fx:id="dateColumn" text="Date" prefWidth="110">
-                    <cellValueFactory><PropertyValueFactory property="date"/></cellValueFactory>
-                </TableColumn>
-                <TableColumn fx:id="descriptionColumn" text="Description" prefWidth="300">
-                    <cellValueFactory><PropertyValueFactory property="description"/></cellValueFactory>
-                </TableColumn>
-                <TableColumn fx:id="expenseCategoryColumn" text="Category" prefWidth="160">
-                    <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
-                </TableColumn>
-                <TableColumn fx:id="amountColumn" text="Amount" prefWidth="120" styleClass="amount-column">
-                    <cellValueFactory><PropertyValueFactory property="amount"/></cellValueFactory>
-                </TableColumn>
-                <TableColumn fx:id="tagsColumn" text="Tags" prefWidth="110">
-                    <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
-                </TableColumn>
-                <TableColumn fx:id="currencyColumn" text="Cur" prefWidth="50">
-                    <cellValueFactory><PropertyValueFactory property="currency"/></cellValueFactory>
-                </TableColumn>
-                <TableColumn fx:id="receiptColumn" text="" prefWidth="30">
-                    <cellValueFactory><PropertyValueFactory property="receiptPath"/></cellValueFactory>
-                </TableColumn>
-            </columns>
-        </TableView>
-
-        <HBox spacing="10" alignment="CENTER_LEFT">
-            <Label text="Double-click a cell to edit · right-click for more · changing a category teaches the app"
-                   styleClass="faint-text" HBox.hgrow="ALWAYS" maxWidth="Infinity"/>
-            <Button fx:id="deleteButton" text="Delete selected" styleClass="ghost-danger-button" onAction="#handleDeleteExpense"/>
+    <VBox spacing="8">
+        <FlowPane hgap="8" vgap="8" alignment="CENTER_LEFT">
+            <TextField fx:id="searchField" promptText="Search" styleClass="search-field" prefWidth="240"/>
+            <HBox styleClass="segmented" minWidth="-Infinity">
+                <ToggleButton fx:id="scopeMonthToggle" text="This month" styleClass="segment,segment-first" selected="true"/>
+                <ToggleButton fx:id="scopeAllToggle" text="All time" styleClass="segment,segment-last"/>
+            </HBox>
+            <ComboBox fx:id="filterKindCombo" prefWidth="130" minWidth="130"/>
+            <ComboBox fx:id="filterCategoryCombo" prefWidth="160" minWidth="160"/>
+            <Button fx:id="filterToggleButton" text="More filters" styleClass="ghost-button" minWidth="-Infinity" onAction="#handleToggleFilters"/>
+            <Button fx:id="clearFiltersButton" text="Clear" styleClass="ghost-button" minWidth="-Infinity" onAction="#handleClearFilters"/>
+        </FlowPane>
+        <HBox fx:id="filterFieldsBox" spacing="8" alignment="CENTER_LEFT" visible="false" managed="false">
+            <Label text="Amount from" styleClass="form-label"/>
+            <TextField fx:id="filterMinAmount" promptText="0" prefWidth="90"/>
+            <Label text="to" styleClass="form-label"/>
+            <TextField fx:id="filterMaxAmount" promptText="any" prefWidth="90"/>
+            <Region prefWidth="8"/>
+            <Label text="Tag" styleClass="form-label"/>
+            <ComboBox fx:id="filterTagCombo" prefWidth="140"/>
         </HBox>
-
-        <!-- Selectable detail bar -->
-        <HBox fx:id="detailBar" spacing="8" alignment="CENTER_LEFT" visible="false" managed="false" styleClass="detail-bar">
-            <padding><Insets top="6" right="10" bottom="6" left="10"/></padding>
-            <TextField fx:id="detailText" editable="false" styleClass="detail-text-field" HBox.hgrow="ALWAYS"/>
-        </HBox>
-        <Label fx:id="expenseErrorLabel" styleClass="error-label"/>
     </VBox>
-</ScrollPane>
+
+    <TableView fx:id="expenseTable" styleClass="table-view" VBox.vgrow="ALWAYS" minHeight="200">
+        <columns>
+            <TableColumn fx:id="dateColumn" text="Date" prefWidth="110" minWidth="104">
+                <cellValueFactory><PropertyValueFactory property="date"/></cellValueFactory>
+            </TableColumn>
+            <TableColumn fx:id="descriptionColumn" text="Description" prefWidth="330">
+                <cellValueFactory><PropertyValueFactory property="description"/></cellValueFactory>
+            </TableColumn>
+            <TableColumn fx:id="expenseCategoryColumn" text="Category" prefWidth="170">
+                <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
+            </TableColumn>
+            <TableColumn fx:id="tagsColumn" text="Tags" prefWidth="110"/>
+            <TableColumn fx:id="receiptColumn" text="" minWidth="44" maxWidth="44" sortable="false">
+                <cellValueFactory><PropertyValueFactory property="receiptPath"/></cellValueFactory>
+            </TableColumn>
+            <TableColumn fx:id="amountColumn" text="Amount" minWidth="104" prefWidth="130" styleClass="amount-column">
+                <cellValueFactory><PropertyValueFactory property="amount"/></cellValueFactory>
+            </TableColumn>
+        </columns>
+    </TableView>
+
+    <!-- What you can do with the selected rows -->
+    <HBox fx:id="selectionBar" spacing="8" alignment="CENTER_LEFT" styleClass="selection-bar">
+        <Label fx:id="selectionLabel" styleClass="selection-label"/>
+        <Region HBox.hgrow="ALWAYS"/>
+        <Button fx:id="editButton" text="Edit" styleClass="secondary-button" onAction="#handleEdit"/>
+        <Button fx:id="categoryButton" text="Change category" styleClass="secondary-button" onAction="#handleChangeCategory"/>
+        <MenuButton fx:id="typeButton" text="Count as" styleClass="secondary-button" popupSide="TOP"/>
+        <Button text="Delete" styleClass="ghost-danger-button" onAction="#handleDelete"/>
+        <Button text="Done" styleClass="ghost-button" onAction="#handleClearSelection"/>
+    </HBox>
+    <Label fx:id="expenseErrorLabel" styleClass="error-label" wrapText="true"/>
+</VBox>

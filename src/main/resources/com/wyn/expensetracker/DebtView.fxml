@@ -2,7 +2,6 @@
 
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
-<?import javafx.scene.control.cell.PropertyValueFactory?>
 <?import javafx.scene.layout.*?>
 
 <ScrollPane xmlns="http://javafx.com/javafx"
@@ -10,144 +9,70 @@
             fx:controller="com.wyn.expensetracker.DebtController"
             fitToWidth="true" hbarPolicy="NEVER" styleClass="scroll-pane"
             visible="false" managed="false">
-    <VBox spacing="20" styleClass="content-view">
-        <padding><Insets top="28" right="32" bottom="28" left="32"/></padding>
+    <VBox spacing="16" styleClass="content-view">
+        <padding><Insets top="24" right="32" bottom="32" left="32"/></padding>
 
-        <VBox spacing="4">
-            <Label text="Debts &amp; loans" styleClass="view-title"/>
-            <Label text="Loans and accounts you're paying off. Balances follow the payments you record or that match a statement keyword."
-                   styleClass="view-subtitle" wrapText="true"/>
-        </VBox>
-
-        <!-- Headline numbers -->
-        <GridPane fx:id="debtSummaryCards" hgap="14" vgap="14">
-            <columnConstraints>
-                <ColumnConstraints percentWidth="25" hgrow="ALWAYS"/>
-                <ColumnConstraints percentWidth="25" hgrow="ALWAYS"/>
-                <ColumnConstraints percentWidth="25" hgrow="ALWAYS"/>
-                <ColumnConstraints percentWidth="25" hgrow="ALWAYS"/>
-            </columnConstraints>
-            <VBox styleClass="kpi-card" GridPane.columnIndex="0" spacing="4">
-                <Label text="Still owed" styleClass="kpi-label"/>
-                <Label fx:id="totalDebtField" text="—" styleClass="kpi-value"/>
-                <Label fx:id="totalDebtSub" text="" styleClass="kpi-sub" wrapText="true"/>
+        <HBox spacing="8" alignment="CENTER_LEFT">
+            <VBox spacing="4" HBox.hgrow="ALWAYS">
+                <Label text="Debts" styleClass="view-title"/>
+                <Label text="Loans and accounts you're paying off." styleClass="view-subtitle" wrapText="true"/>
             </VBox>
-            <VBox styleClass="kpi-card" GridPane.columnIndex="1" spacing="4">
+            <Button text="Add debt" styleClass="secondary-button" minWidth="-Infinity" onAction="#handleAddDebt"/>
+        </HBox>
+
+        <GridPane fx:id="kpiGrid" hgap="16" vgap="16">
+            <VBox styleClass="kpi-card" spacing="4">
+                <Label text="Still owed" styleClass="kpi-label"/>
+                <Label fx:id="totalDebtLabel" styleClass="kpi-value"/>
+                <Label fx:id="totalDebtSub" styleClass="kpi-sub" wrapText="true"/>
+            </VBox>
+            <VBox styleClass="kpi-card" spacing="4">
                 <Label text="Monthly payments" styleClass="kpi-label"/>
-                <Label fx:id="monthlyPaymentsField" text="—" styleClass="kpi-value"/>
+                <Label fx:id="monthlyPaymentsLabel" styleClass="kpi-value"/>
                 <Label text="Debts not yet paid off" styleClass="kpi-sub" wrapText="true"/>
             </VBox>
-            <VBox styleClass="kpi-card" GridPane.columnIndex="2" spacing="4">
+            <VBox styleClass="kpi-card" spacing="4">
                 <Label text="Total interest" styleClass="kpi-label"/>
-                <Label fx:id="totalInterestField" text="—" styleClass="kpi-value"/>
+                <Label fx:id="totalInterestLabel" styleClass="kpi-value"/>
                 <Label text="Over the full term" styleClass="kpi-sub" wrapText="true"/>
             </VBox>
-            <VBox styleClass="kpi-card" GridPane.columnIndex="3" spacing="4">
+            <VBox styleClass="kpi-card" spacing="4">
                 <Label text="Paid so far" styleClass="kpi-label"/>
-                <Label fx:id="totalPaidField" text="—" styleClass="kpi-value"/>
-                <Label text="Recorded and matched payments" styleClass="kpi-sub" wrapText="true"/>
+                <Label fx:id="totalPaidLabel" styleClass="kpi-value"/>
+                <Label fx:id="totalPaidSub" styleClass="kpi-sub" wrapText="true"/>
             </VBox>
         </GridPane>
 
-        <!-- Add Debt Form -->
-        <TitledPane fx:id="addDebtPane" text="Add a debt or loan" expanded="false" styleClass="card-titled-pane">
-            <VBox spacing="12">
-                <HBox spacing="16">
-                    <VBox spacing="4" HBox.hgrow="ALWAYS">
-                        <Label text="Name" styleClass="form-label"/>
-                        <TextField fx:id="debtNameField" promptText="e.g. Car loan, Home loan" styleClass="text-field"/>
-                    </VBox>
-                    <VBox spacing="4" HBox.hgrow="ALWAYS">
-                        <Label text="Amount borrowed" styleClass="form-label"/>
-                        <TextField fx:id="debtPrincipalField" promptText="e.g. 100000" styleClass="text-field"/>
-                    </VBox>
-                    <VBox spacing="4" HBox.hgrow="ALWAYS">
-                        <Label text="Interest rate (% per year)" styleClass="form-label"/>
-                        <TextField fx:id="debtRateField" promptText="e.g. 11.75" styleClass="text-field"/>
-                    </VBox>
-                </HBox>
-
-                <HBox spacing="16">
-                    <VBox spacing="4" HBox.hgrow="ALWAYS">
-                        <Label text="Term (months)" styleClass="form-label"/>
-                        <TextField fx:id="debtTermField" promptText="e.g. 60" styleClass="text-field"/>
-                    </VBox>
-                    <VBox spacing="4" HBox.hgrow="ALWAYS">
-                        <Label text="Start date" styleClass="form-label"/>
-                        <DatePicker fx:id="debtStartDate" promptText="Select date" styleClass="date-picker" maxWidth="Infinity"/>
-                    </VBox>
-                    <VBox spacing="4" HBox.hgrow="ALWAYS">
-                        <Label text="Monthly payment (optional)" styleClass="form-label"/>
-                        <TextField fx:id="debtPaymentField" promptText="Calculated if blank" styleClass="text-field"/>
-                    </VBox>
-                </HBox>
-
-                <HBox spacing="10" alignment="CENTER_LEFT">
-                    <Button fx:id="addDebtButton" text="Add debt" styleClass="accent-button" onAction="#handleAddDebt"/>
-                    <Label fx:id="calculatedPaymentLabel" text="" styleClass="calc-hint"/>
-                </HBox>
-                <Label fx:id="debtErrorLabel" styleClass="error-label"/>
-            </VBox>
-        </TitledPane>
-
-        <!-- Debts Table -->
-        <VBox spacing="12" styleClass="card">
-            <Label text="Active debts" styleClass="card-title"/>
-            <TableView fx:id="debtTable" styleClass="table-view" prefHeight="250">
+        <VBox spacing="8">
+            <TableView fx:id="debtTable" styleClass="table-view">
                 <columns>
-                    <TableColumn fx:id="debtNameColumn" text="Name" prefWidth="150">
-                        <cellValueFactory><PropertyValueFactory property="name"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="debtPrincipalColumn" text="Borrowed" prefWidth="110">
-                        <cellValueFactory><PropertyValueFactory property="principal"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="debtRateColumn" text="Rate" prefWidth="70">
-                        <cellValueFactory><PropertyValueFactory property="annualRate"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="debtTermColumn" text="Term" prefWidth="70">
-                        <cellValueFactory><PropertyValueFactory property="termMonths"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="debtPaymentColumn" text="Payment" prefWidth="110">
-                        <cellValueFactory><PropertyValueFactory property="monthlyPayment"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="debtBalanceColumn" text="Balance" prefWidth="110">
-                        <cellValueFactory><PropertyValueFactory property="principal"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="debtProgressColumn" text="Paid off" prefWidth="150">
-                        <cellValueFactory><PropertyValueFactory property="principal"/></cellValueFactory>
-                    </TableColumn>
+                    <TableColumn fx:id="debtNameColumn" text="Name" prefWidth="180" sortable="false"/>
+                    <TableColumn fx:id="debtProgressColumn" text="Paid off" prefWidth="150" sortable="false"/>
+                    <TableColumn fx:id="debtEndColumn" text="Done by" minWidth="76" prefWidth="110" sortable="false"/>
+                    <TableColumn fx:id="debtRateColumn" text="Interest" minWidth="66" prefWidth="80" sortable="false"/>
+                    <TableColumn fx:id="debtPaymentColumn" text="A month" minWidth="92" prefWidth="110" sortable="false" styleClass="amount-column"/>
+                    <TableColumn fx:id="debtBalanceColumn" text="Still owed" minWidth="136" prefWidth="150" sortable="false" styleClass="amount-column"/>
                 </columns>
             </TableView>
-            <HBox spacing="10" alignment="CENTER_LEFT">
-                <Button text="Record payment" styleClass="accent-button" onAction="#handleRecordPayment"/>
-                <Button text="Edit" styleClass="secondary-button" onAction="#handleEditDebt"/>
-                <Button text="View schedule" styleClass="secondary-button" onAction="#handleViewSchedule"/>
+            <HBox spacing="8" alignment="CENTER_LEFT">
+                <Button fx:id="recordButton" text="Record payment" styleClass="secondary-button" onAction="#handleRecordPayment"/>
+                <Button fx:id="scheduleButton" text="View schedule" styleClass="secondary-button" onAction="#handleViewSchedule"/>
+                <Button fx:id="editButton" text="Edit" styleClass="secondary-button" onAction="#handleEditDebt"/>
                 <Region HBox.hgrow="ALWAYS"/>
-                <Button text="Delete" styleClass="ghost-danger-button" onAction="#handleDeleteDebt"/>
+                <Button fx:id="deleteButton" text="Delete" styleClass="ghost-danger-button" onAction="#handleDeleteDebt"/>
             </HBox>
         </VBox>
 
-        <!-- Payment History -->
-        <VBox spacing="12" styleClass="card">
-            <Label text="Payment history" styleClass="card-title"/>
-            <TableView fx:id="paymentTable" styleClass="table-view" prefHeight="200">
+        <VBox fx:id="paymentsCard" spacing="8">
+            <Label text="Payments you recorded" styleClass="card-title"/>
+            <TableView fx:id="paymentTable" styleClass="table-view" prefHeight="220">
                 <columns>
-                    <TableColumn fx:id="paymentDebtColumn" text="Debt" prefWidth="150">
-                        <cellValueFactory><PropertyValueFactory property="debtId"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="paymentAmountColumn" text="Amount" prefWidth="110">
-                        <cellValueFactory><PropertyValueFactory property="amount"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="paymentDateColumn" text="Date" prefWidth="120">
-                        <cellValueFactory><PropertyValueFactory property="date"/></cellValueFactory>
-                    </TableColumn>
-                    <TableColumn fx:id="paymentNoteColumn" text="Note" prefWidth="200">
-                        <cellValueFactory><PropertyValueFactory property="note"/></cellValueFactory>
-                    </TableColumn>
+                    <TableColumn fx:id="paymentDateColumn" text="Date" prefWidth="110" sortable="false"/>
+                    <TableColumn fx:id="paymentDebtColumn" text="Debt" prefWidth="160" sortable="false"/>
+                    <TableColumn fx:id="paymentNoteColumn" text="Note" prefWidth="220" sortable="false"/>
+                    <TableColumn fx:id="paymentAmountColumn" text="Amount" prefWidth="120" sortable="false" styleClass="amount-column"/>
                 </columns>
             </TableView>
         </VBox>
-
-        <Label fx:id="debtViewErrorLabel" styleClass="error-label"/>
     </VBox>
 </ScrollPane>

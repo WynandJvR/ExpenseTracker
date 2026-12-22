@@ -1,30 +1,50 @@
 package com.wyn.expensetracker;
 
-import javafx.collections.ObservableList;
 import javafx.fxml.FXML;
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.chart.BarChart;
 import javafx.scene.chart.NumberAxis;
 import javafx.scene.chart.XYChart;
-import javafx.scene.control.*;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
-import javafx.scene.input.KeyCode;
-import javafx.scene.layout.*;
 
 import java.io.IOException;
-import java.time.Month;
+import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+/** The Overview: how the month is going, what needs attention, and what's coming up. */
 public class DashboardController {
 
-    // --- Header and headline numbers ---
-    @FXML private Label overviewTitle;
+    private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
+    /** How far ahead "Coming up" looks. */
+    private static final int UPCOMING_DAYS = 14;
+    private static final int MAX_UPCOMING = 6;
+    /** Notes shown before "Show more". */
+    private static final int MAX_NOTES = 3;
+    /** A daily allowance is only honest while the transactions are this recent. */
+    private static final int FRESH_DAYS = 7;
+
     @FXML private Label overviewSubtitle;
-    @FXML private VBox attentionBox;
+    @FXML private VBox welcomeBox;
+    @FXML private VBox contentBox;
+
+    @FXML private GridPane kpiGrid;
     @FXML private Label kpiInValue;
     @FXML private Label kpiInSub;
     @FXML private Label kpiOutValue;
@@ -34,95 +54,356 @@ public class DashboardController {
     @FXML private Label kpiBalanceValue;
     @FXML private Label kpiBalanceSub;
 
-    // --- Spending by category and trend ---
+    @FXML private VBox attentionCard;
+    @FXML private VBox attentionBox;
+
+    @FXML private GridPane mainGrid;
     @FXML private VBox categoryBars;
     @FXML private Label categorySummaryLabel;
     @FXML private BarChart<String, Number> trendChart;
-    @FXML private TitledPane incomePane;
+    @FXML private VBox upcomingCard;
+    @FXML private Label upcomingSummaryLabel;
+    @FXML private VBox upcomingBox;
 
-    // --- Income fields ---
-    @FXML private VBox incomeFieldsBox;
-    @FXML private TextField recurringIncomeField;
-    @FXML private TextField incomeField;
-
-    // --- Income table ---
-    @FXML private TableView<Expense> incomeTable;
-    @FXML private Label incomeTabSummary;
-    @FXML private Label incomeErrorLabel;
-
-    // --- Budget alerts ---
-    @FXML private VBox budgetAlertBox;
-
-    // --- Anomaly detection ---
-    @FXML private VBox remindersBox;
-
-    @FXML private VBox anomalyBox;
-
-    // --- Savings goals ---
-    @FXML private VBox goalsBox;
+    @FXML private GridPane extrasGrid;
     @FXML private VBox goalsProgressBox;
-
-    // --- Debt summary ---
     @FXML private VBox debtSummaryBox;
     @FXML private VBox debtSummaryContent;
-
-    // --- Exchange rates ---
     @FXML private VBox exchangeRatesBox;
     @FXML private VBox exchangeRatesContent;
-
-    // --- Error label ---
-    @FXML private Label errorLabel;
 
     private SharedState state;
     private Runnable onReviewUncategorized = () -> {};
     private Runnable onGoToImport = () -> {};
-    private java.util.function.Consumer<String> onShowCategory = c -> {};
-    private java.util.function.Consumer<YearMonth> onSelectMonth = ym -> {};
+    private Consumer<String> onShowCategory = c -> {};
+    private Consumer<TransactionType> onShowType = t -> {};
+    private Runnable onOpenCheckup = () -> {};
+    private Consumer<YearMonth> onSelectMonth = ym -> {};
     private String summaryText = "";
-    private boolean suppressIncomeListener = false;
-    private boolean suppressRecurringIncomeListener = false;
+    private boolean showAllNotes = false;
     private boolean initialized = false;
-
-    @FXML
-    public void initialize() {
-        // Minimal — real setup happens in init(SharedState) after data is loaded
-    }
 
     public void init(SharedState state) {
         this.state = state;
+        showAllNotes = false;
         if (initialized) return;
         initialized = true;
 
-        setupIncomeTable();
-        setupIncomeFieldListeners();
-        explain(kpiInValue, "Salary and other payments into your account this month. "
-            + "Refunds and transfers from your own accounts don't count as income.");
-        explain(kpiOutValue, "What you spent this month, after refunds. Money moved to your own "
-            + "accounts or savings pockets isn't spending, so it's left out.");
-        explain(kpiNetValue, "Money in minus money out for the month.");
-        explain(kpiBalanceValue, "The closing balance on your most recent imported statement.");
+        welcomeBox.getChildren().setAll(Ui.emptyState("Welcome",
+            "Import a bank statement and everything is sorted into categories for you.",
+            Ui.button("Import statements", "accent-button", () -> onGoToImport.run())));
+        card(kpiInValue, "Salary and other payments into your account this month. Refunds and transfers from your own "
+            + "accounts don't count as income.\nClick to see them.", () -> onShowType.accept(TransactionType.INCOME));
+        card(kpiOutValue, "What you spent this month, after refunds. Money moved to your own accounts or savings "
+            + "pockets isn't spending, so it's left out.\nClick to see it.", () -> onShowType.accept(TransactionType.SPENDING));
+        card(kpiNetValue, "Money in minus money out for the month.\nClick to change your budgets and expected income.",
+            this::handlePlan);
+        card(kpiBalanceValue, "The closing balance on your most recent imported statement.\nClick to see your imports.",
+            () -> onGoToImport.run());
+        Ui.responsive(kpiGrid, 190, 4);
+        Ui.responsive(mainGrid, 380, 2);
+        Ui.responsive(extrasGrid, 300, 3);
+
         ChartHover.install(trendChart, this::fmt, x -> x + "  (net " + netText(x) + ")", "Click to open this month");
-        ((NumberAxis) trendChart.getYAxis()).setTickLabelFormatter(new StringConverter<Number>() {
-            @Override public String toString(Number n) { return compact(n.doubleValue()); }
+        ((NumberAxis) trendChart.getYAxis()).setTickLabelFormatter(new StringConverter<>() {
+            @Override public String toString(Number n) { return CategoryDetailDialog.compactAmount(n.doubleValue()); }
             @Override public Number fromString(String s) { return 0; }
         });
     }
 
-    /** Lets the Overview send the user to the right place from its "needs attention" notes. */
-    public void setNavigation(Runnable reviewUncategorized, Runnable goToImport) {
-        if (reviewUncategorized != null) this.onReviewUncategorized = reviewUncategorized;
-        if (goToImport != null) this.onGoToImport = goToImport;
+    private static void card(Label value, String explanation, Runnable open) {
+        HoverTip.install(value.getParent(), explanation);
+        Ui.clickable(value.getParent(), open);
     }
 
-    /** Hover text for a headline card (installed on the whole card). */
-    private static void explain(Label value, String text) {
-        HoverTip.install(value.getParent(), text);
+    // ======================== LINKS TO OTHER SCREENS ========================
+
+    public void setNavigation(Runnable reviewUncategorized, Runnable goToImport) {
+        onReviewUncategorized = reviewUncategorized;
+        onGoToImport = goToImport;
     }
 
     /** Lets a click on a month in the trend chart switch the whole app to that month. */
-    public void setOnSelectMonth(java.util.function.Consumer<YearMonth> select) {
-        if (select != null) this.onSelectMonth = select;
+    public void setOnSelectMonth(Consumer<YearMonth> select) { onSelectMonth = select; }
+
+    /** Opens the Transactions screen filtered to one category, across all months. */
+    public void setOnShowCategory(Consumer<String> showCategory) { onShowCategory = showCategory; }
+
+    /** Opens the Check-up screen. */
+    public void setOnOpenCheckup(Runnable open) { onOpenCheckup = open; }
+
+    /** Opens the month's income or spending on the Transactions screen. */
+    public void setOnShowType(Consumer<TransactionType> showType) { onShowType = showType; }
+
+    /** Plain-text summary of the headline numbers, for "copy as text". */
+    public String getSummaryText() { return summaryText; }
+
+    // ======================== REFRESH ========================
+
+    public void refresh() {
+        boolean empty = state.getExpenseList().isEmpty() && state.getRecurringList().isEmpty();
+        Ui.show(welcomeBox, empty);
+        Ui.show(contentBox, !empty);
+        if (empty) {
+            overviewSubtitle.setText("");
+            summaryText = "";
+            return;
+        }
+
+        YearMonth ym = state.getSelectedYearMonth();
+        // Future months also include scheduled bills and typical spending.
+        List<Expense> items = state.monthItemsWithProjection(ym);
+        // Same source of truth as Analytics.
+        Map<String, Double> byCategory = state.spendByCategory(items);
+        double spent = byCategory.values().stream().mapToDouble(Double::doubleValue).sum();
+
+        updateHeadline(ym, items, spent);
+        updateAttention(ym, byCategory, spent);
+        updateCategories(ym, byCategory, spent);
+        updateTrendChart(ym);
+        updateUpcoming();
+        updateGoals();
+        updateDebts();
+        updateExchangeRates();
     }
+
+    // ======================== HEADLINE NUMBERS ========================
+
+    private void updateHeadline(YearMonth ym, List<Expense> items, double spent) {
+        double income = state.incomeForMonth(ym);
+        double actualIn = state.actualIncome(ym);
+        double left = income - spent;
+        boolean projected = ym.isAfter(YearMonth.now()) || (!state.monthHasImportedData(ym) && actualIn <= 0);
+
+        kpiInValue.setText(fmt(income));
+        long payments = state.expensesInMonth(ym).stream().filter(SharedState::isIncomeItem).count();
+        kpiInSub.setText(payments > 0 ? payments + " payment" + (payments == 1 ? "" : "s") + " received"
+            : income > 0 ? "Expected, not on a statement yet" : "Nothing received");
+
+        kpiOutValue.setText(fmt(spent));
+        kpiOutSub.setText(comparison(ym, items, spent, projected));
+
+        kpiNetValue.setText(signed(left));
+        colour(kpiNetValue, left >= 0 ? "kpi-good" : "kpi-bad");
+        kpiNetSub.setText(leftOverNote(ym, items, income, spent));
+
+        ImportRegistry registry = state.getImportRegistry();
+        ImportRegistry.StatementRecord latest = registry == null ? null : registry.latestWithBalance();
+        kpiBalanceValue.setText(latest == null ? "—" : signed(latest.closingBalance));
+        colour(kpiBalanceValue, latest != null && latest.closingBalance < 0 ? "kpi-bad" : null);
+        kpiBalanceSub.setText(latest == null ? "Shown once you import a statement"
+            : "On " + latest.coverageEnd().format(DAY) + (latest.account != null ? " · " + latest.account : ""));
+
+        int statements = registry == null ? 0 : registry.getStatements().size();
+        overviewSubtitle.setText((projected ? "Projected from expected income, scheduled bills and typical spending. " : "")
+            + (statements == 0 ? "Import a bank statement to see where your money goes."
+                : "Based on " + statements + " imported statement" + (statements == 1 ? "" : "s") + "."));
+
+        summaryText = ym.format(MONTH) + "\nMoney in: " + fmt(income) + "\nMoney out: " + fmt(spent)
+            + "\nLeft over: " + signed(left) + (latest == null ? "" : "\nBalance: " + signed(latest.closingBalance)) + "\n";
+    }
+
+    /** Against last month: the same days of it when this month isn't over. */
+    private String comparison(YearMonth ym, List<Expense> items, double spent, boolean projected) {
+        YearMonth before = ym.minusMonths(1);
+        boolean partial = ym.equals(YearMonth.now());
+        double now = spent, then = state.netSpendForMonth(before);
+        if (partial) {
+            int today = LocalDate.now().getDayOfMonth();
+            now = state.netSpend(upToDay(items, today));
+            then = state.netSpend(upToDay(state.expensesInMonth(before), today));
+        }
+        if (then <= 0) return projected ? "Scheduled bills and typical spending" : "After refunds";
+        double change = (now - then) / then * 100;
+        return String.format("%s %.0f%% vs %s%s", change >= 0 ? "▲" : "▼", Math.abs(change),
+            before.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH), partial ? " (same days)" : "");
+    }
+
+    private static List<Expense> upToDay(List<Expense> items, int day) {
+        return items.stream().filter(e -> e.getDate().getDayOfMonth() <= day).collect(Collectors.toList());
+    }
+
+    private String leftOverNote(YearMonth ym, List<Expense> items, double income, double spent) {
+        if (income <= 0) return spent > 0 ? "No income this month" : "";
+        LocalDate today = LocalDate.now();
+        boolean fresh = items.stream().anyMatch(e -> e.getRecurringId() == null
+            && !e.getDate().isAfter(today) && e.getDate().isAfter(today.minusDays(FRESH_DAYS)));
+        if (ym.equals(YearMonth.now()) && fresh) {
+            double bills = state.upcomingBills(today.plusDays(1), ym.atEndOfMonth()).stream().mapToDouble(state::toBase).sum();
+            double perDay = safePerDay(income, spent, bills, ym.lengthOfMonth() - today.getDayOfMonth() + 1);
+            if (perDay > 0) return fmt(perDay) + " a day until month end" + (bills > 0 ? ", after bills" : "");
+            if (income >= spent) return "Already spoken for by " + fmt(bills) + " in bills";
+        }
+        return income >= spent ? String.format("You kept %.0f%% of what came in", (income - spent) / income * 100)
+            : "You spent more than came in";
+    }
+
+    /** What can be spent each remaining day (today included) with the bills still to come set aside. */
+    static double safePerDay(double income, double spent, double billsToCome, int daysLeft) {
+        return daysLeft <= 0 ? 0 : Math.max(0, (income - spent - billsToCome) / daysLeft);
+    }
+
+    private static void colour(Label value, String styleClass) {
+        value.getStyleClass().removeAll("kpi-good", "kpi-bad");
+        if (styleClass != null) value.getStyleClass().add(styleClass);
+    }
+
+    // ======================== NEEDS ATTENTION ========================
+
+    /** One list of everything worth acting on, the most useful first. The card is hidden when there's nothing. */
+    private void updateAttention(YearMonth ym, Map<String, Double> byCategory, double spent) {
+        List<Node> notes = new ArrayList<>();
+        addOverBudget(notes, byCategory);
+        addCheckup(notes);
+        addUncategorized(notes);
+        addStatementProblems(notes);
+        double payments = byCategory.getOrDefault(TransactionClassifier.PAYMENTS, 0.0);
+        if (spent > 0 && payments / spent > 0.2) {
+            notes.add(Ui.notice("info", String.format("%.0f%% of this month's spending is just “Payments”", payments / spent * 100),
+                "Give the regular ones a category (rent, internet…) and the rest follow automatically.",
+                Ui.button("Review", "secondary-button", () -> onShowCategory.accept(TransactionClassifier.PAYMENTS))));
+        }
+        for (Anomaly a : anomaliesToShow(state, ym)) {
+            notes.add(Ui.notice(a.getSeverity() > 0.6 ? "warn" : "info", a.getMessage(), null,
+                Ui.button("Dismiss", "ghost-button", () -> dismiss(a))));
+        }
+
+        Ui.show(attentionCard, !notes.isEmpty());
+        int shown = showAllNotes || notes.size() <= MAX_NOTES + 1 ? notes.size() : MAX_NOTES;
+        attentionBox.getChildren().setAll(notes.subList(0, shown));
+        if (shown < notes.size()) {
+            attentionBox.getChildren().add(Ui.button("Show " + (notes.size() - shown) + " more", "ghost-button", () -> {
+                showAllNotes = true;
+                refresh();
+            }));
+        }
+    }
+
+    private void addOverBudget(List<Node> notes, Map<String, Double> byCategory) {
+        List<String> over = state.getBudgets().entrySet().stream()
+            .filter(b -> b.getValue() != null && b.getValue() > 0 && byCategory.getOrDefault(b.getKey(), 0.0) > b.getValue())
+            .sorted(Comparator.comparingDouble(b -> b.getValue() - byCategory.get(b.getKey())))
+            .map(b -> b.getKey() + " by " + fmt(byCategory.get(b.getKey()) - b.getValue()))
+            .toList();
+        if (over.isEmpty()) return;
+        notes.add(Ui.notice("warn", over.size() == 1 ? "One category is over budget" : over.size() + " categories are over budget",
+            String.join(" · ", over), Ui.button("Budgets", "secondary-button", this::handlePlan)));
+    }
+
+    private void addCheckup(List<Node> notes) {
+        Checkup checkup = state.getCheckup();
+        if (checkup.waiting() == 0) return;
+        List<Checkup.Item> stillCharging = checkup.with(Checkup.Status.STILL_CHARGING), review = checkup.with(Checkup.Status.REVIEW);
+        List<String> parts = new ArrayList<>();
+        if (!stillCharging.isEmpty()) parts.add(stillCharging.get(0).payment().name() + " is still charging you");
+        if (!review.isEmpty()) {
+            parts.add(review.size() + " repeating payment" + (review.size() == 1 ? "" : "s") + " costing "
+                + fmt(review.stream().mapToDouble(i -> i.payment().perYear()).sum()) + " a year");
+        }
+        int odd = checkup.unusual().size();
+        if (odd > 0) parts.add(odd + " unusual transaction" + (odd == 1 ? "" : "s"));
+        notes.add(Ui.notice(stillCharging.isEmpty() ? "info" : "warn",
+            checkup.waiting() == 1 ? "One thing to check" : checkup.waiting() + " things to check", String.join(" · ", parts),
+            Ui.button("Check-up", "secondary-button", () -> onOpenCheckup.run())));
+    }
+
+    private void addUncategorized(List<Node> notes) {
+        long n = state.getManager().getExpenses().stream()
+            .filter(e -> e.getRecurringId() == null && !e.isExcluded())
+            .filter(e -> TransactionClassifier.UNCATEGORIZED.equals(e.getCategory()))
+            .count();
+        if (n == 0) return;
+        notes.add(Ui.notice("info", n + " transaction" + (n == 1 ? " needs" : "s need") + " a category",
+            "Choose one once and similar transactions follow from then on.",
+            Ui.button("Sort them", "secondary-button", () -> onReviewUncategorized.run())));
+    }
+
+    private void addStatementProblems(List<Node> notes) {
+        ImportRegistry registry = state.getImportRegistry();
+        if (registry == null) return;
+        long unbalanced = registry.getStatements().stream().filter(s -> s.openingBalance != null && !s.reconciled).count();
+        if (unbalanced > 0) {
+            notes.add(Ui.notice("warn", unbalanced + " statement" + (unbalanced == 1 ? " doesn't" : "s don't") + " add up",
+                "Some lines may not have been read correctly, so totals could be off.",
+                Ui.button("See imports", "secondary-button", () -> onGoToImport.run())));
+        }
+        registry.getStatements().stream().max(Comparator.comparing(ImportRegistry.StatementRecord::coverageEnd))
+            .filter(latest -> latest.periodEnd != null && latest.periodEnd.isBefore(LocalDate.now().minusDays(35)))
+            .ifPresent(latest -> notes.add(Ui.notice("info", "Your latest statement ends " + latest.periodEnd.format(DAY),
+                "Import a newer one to bring this up to date.",
+                Ui.button("Import", "secondary-button", () -> onGoToImport.run()))));
+    }
+
+    private void dismiss(Anomaly a) {
+        TransactionActions.Result r = new TransactionActions(state).decide(List.of(), a.getDismissKey());
+        if (r.ok()) state.confirmWithUndo("Note hidden"); else Toast.show(r.error());
+    }
+
+    /** Notes about the month as a whole (not yet dismissed). Single transactions are on the Check-up screen. */
+    static List<Anomaly> anomaliesToShow(SharedState state, YearMonth ym) {
+        // The full ledger: the detector needs the recurring occurrences to recognise the
+        // imports that pay them (and not flag rent day as a spike every month).
+        List<Anomaly> anomalies = AnomalyDetector.detect(new ArrayList<>(state.getExpenseList()), ym,
+            state.getCurrencySymbol(), state.getCurrencyManager(), state.getRecurringCoverage());
+        anomalies.removeIf(a -> a.getExpense() != null || state.getDismissedAnomalyKeys().contains(a.getDismissKey()));
+        return anomalies;
+    }
+
+    // ======================== CATEGORIES ========================
+
+    /** Horizontal bars, largest first, each with its share and (when set) its budget. */
+    private void updateCategories(YearMonth ym, Map<String, Double> byCategory, double total) {
+        Map<String, Double> budgets = state.getBudgets();
+        double budgeted = 0, budgetedSpend = 0;
+        for (Map.Entry<String, Double> b : budgets.entrySet()) {
+            if (b.getValue() == null) continue;
+            budgeted += b.getValue();
+            budgetedSpend += byCategory.getOrDefault(b.getKey(), 0.0);
+        }
+        double left = budgeted - budgetedSpend;
+        categorySummaryLabel.setText(budgeted <= 0 ? ""
+            : left >= 0 ? fmt(left) + " of " + fmt(budgeted) + " budget left"
+            : fmt(-left) + " over your " + fmt(budgeted) + " budget");
+
+        List<Map.Entry<String, Double>> largestFirst = byCategory.entrySet().stream()
+            .filter(e -> e.getValue() > 0.005)
+            .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+            .toList();
+        categoryBars.getChildren().clear();
+        if (largestFirst.isEmpty()) {
+            categoryBars.getChildren().add(Ui.label("No spending recorded for this month.", "empty-state-hint"));
+            return;
+        }
+        double max = largestFirst.get(0).getValue();
+        for (Map.Entry<String, Double> e : largestFirst) {
+            categoryBars.getChildren().add(categoryRow(ym, e.getKey(), e.getValue(), total, max,
+                Objects.requireNonNullElse(budgets.get(e.getKey()), 0.0)));
+        }
+    }
+
+    private VBox categoryRow(YearMonth ym, String category, double spent, double total, double max, double budget) {
+        // Relative to the budget when there is one, otherwise to the largest category.
+        double used = budget > 0 ? spent / budget : 0;
+        String fill = budget <= 0 ? null : used > 1 ? "bar-fill-over" : used >= 0.8 ? "bar-fill-near" : "bar-fill-ok";
+        VBox row = Ui.barRow(category, fmt(spent), String.format("%.0f%%", spent / total * 100),
+            budget > 0 ? used : spent / max, fill);
+        if (budget > 0) {
+            row.getChildren().add(Ui.label(used <= 1 ? fmt(budget - spent) + " left of " + fmt(budget)
+                : fmt(spent - budget) + " over the " + fmt(budget) + " budget", "bar-note", used <= 1 ? "bar-note-ok" : "bar-note-over"));
+        }
+        Ui.clickable(row, () -> CategoryDetailDialog.show(state, category, ym, () -> onShowCategory.accept(category)));
+        MenuItem setBudget = new MenuItem(budget > 0 ? "Change budget…" : "Set a budget…");
+        setBudget.setOnAction(e -> BudgetDialog.open(state, category));
+        ContextMenu menu = new ContextMenu(setBudget);
+        row.setOnContextMenuRequested(e -> menu.show(row, e.getScreenX(), e.getScreenY()));
+        HoverTip.install(row, "Click for the trend and where it goes");
+        return row;
+    }
+
+    @FXML
+    private void handlePlan() { BudgetDialog.open(state, null); }
+
+    // ======================== TREND ========================
 
     /** "R1,234.56 saved" / "R99.00 short" for the trend read-out heading. */
     private String netText(String monthLabel) {
@@ -137,393 +418,13 @@ public class DashboardController {
         return fmt(Math.abs(net)) + (net >= 0 ? " kept" : " overspent");
     }
 
-    /** Opens the Transactions screen filtered to one category, across all months. */
-    public void setOnShowCategory(java.util.function.Consumer<String> showCategory) {
-        if (showCategory != null) this.onShowCategory = showCategory;
-    }
-
-    /** Plain-text summary of the headline numbers, for "copy summary". */
-    public String getSummaryText() { return summaryText; }
-
-    // ======================== REFRESH ========================
-
-    public void refresh() {
-        updateTotalExpenses();
-        refreshIncomeTable();
-        updateIncomeField();
-        updateGoalsPanel();
-        updateRemindersPanel();
-        updateAnomalyAlerts();
-        updateDebtSummary();
-        updateExchangeRatesPanel();
-    }
-
-    // ======================== INCOME TABLE SETUP ========================
-
-    private void setupIncomeTable() {
-        incomeTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
-        incomeTable.setItems(state.getIncomeList());
-
-        // Empty state
-        VBox incomeEmptyState = new VBox(6);
-        incomeEmptyState.setAlignment(Pos.CENTER);
-        Label incomeMsg = new Label("No income transactions for this period.");
-        incomeMsg.getStyleClass().add("empty-state-label");
-        Label incomeHint = new Label("Import a bank statement or mark expenses as income via right-click.");
-        incomeHint.getStyleClass().add("empty-state-hint");
-        incomeEmptyState.getChildren().addAll(incomeMsg, incomeHint);
-        incomeTable.setPlaceholder(incomeEmptyState);
-
-        // Row factory with excluded styling and context menu
-        incomeTable.setRowFactory(tv -> {
-            TableRow<Expense> row = new TableRow<>() {
-                @Override
-                protected void updateItem(Expense item, boolean empty) {
-                    super.updateItem(item, empty);
-                    getStyleClass().removeAll("excluded-row");
-                    if (empty || item == null) {
-                        setStyle("");
-                        setOpacity(1.0);
-                    } else if (item.isExcluded()) {
-                        getStyleClass().add("excluded-row");
-                        setOpacity(0.45);
-                        setStyle("");
-                    } else {
-                        setStyle("-fx-background-color: rgba(76, 175, 80, 0.12);");
-                        setOpacity(1.0);
-                    }
-                }
-            };
-            ContextMenu menu = new ContextMenu();
-            MenuItem toggleExclude = new MenuItem("Exclude from Analytics");
-            toggleExclude.setOnAction(e -> {
-                Expense item = row.getItem();
-                if (item != null) {
-                    boolean prev = item.isExcluded();
-                    item.setExcluded(!prev);
-                    try {
-                        state.saveExpenses();
-                    } catch (IOException ex) {
-                        item.setExcluded(prev);
-                        UIUtils.showMessage("Failed to save: " + ex.getMessage(), true, incomeErrorLabel);
-                    }
-                    state.requestRefresh();
-                }
-            });
-            menu.setOnShowing(e -> {
-                Expense item = row.getItem();
-                toggleExclude.setText(item != null && item.isExcluded()
-                        ? "Include in Analytics" : "Exclude from Analytics");
-            });
-            menu.getItems().add(toggleExclude);
-            row.setContextMenu(menu);
-            return row;
-        });
-
-        // Delete key handler
-        incomeTable.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.DELETE) handleDeleteIncome();
-        });
-    }
-
-    // ======================== INCOME FIELD LISTENERS ========================
-
-    private void setupIncomeFieldListeners() {
-        // Recurring income field — saves to storage
-        recurringIncomeField.textProperty().addListener((obs, oldVal, newVal) -> {
-            if (suppressRecurringIncomeListener) return;
-            try {
-                // Accepts "15000", "15 000", "15000,50" and "15000.50" alike.
-                Double parsed = (newVal == null || newVal.isBlank()) ? Double.valueOf(0) : Amounts.parse(newVal);
-                if (parsed == null || parsed < 0 || !Double.isFinite(parsed)) { return; }
-                double value = parsed;
-                state.setRecurringIncome(value);
-                state.getStorage().saveRecurringIncome(value);
-                // Don't rewrite the field while the user is typing in it; just update the numbers.
-                state.invalidateSpendCache();
-                updateTotalExpenses();
-                if (!incomeField.isFocused()) updateIncomeField();
-            } catch (NumberFormatException e) {
-                // ignore while typing
-            } catch (IOException e) {
-                UIUtils.showMessage("Error saving recurring income: " + e.getMessage(), true, errorLabel);
-            }
-        });
-
-        // Income field — per-month override
-        incomeField.textProperty().addListener((obs, oldVal, newVal) -> {
-            if (suppressIncomeListener) return;
-            Integer selectedYear = state.getSelectedYear();
-            Month selectedMonth = state.getSelectedMonth();
-            if (selectedYear == null || selectedMonth == null) return;
-            YearMonth selectedYearMonth = YearMonth.of(selectedYear, selectedMonth);
-            try {
-                if (newVal == null || newVal.isEmpty()) {
-                    // Clear manual override — fall back to recurring
-                    state.getIncomes().remove(selectedYearMonth);
-                    try {
-                        state.getStorage().saveIncomes(state.getIncomes());
-                    } catch (IOException ex) {
-                        UIUtils.showMessage("Error saving incomes: " + ex.getMessage(), true, errorLabel);
-                    }
-                    updateTotalExpenses();
-                    return;
-                }
-                Double parsedIncome = Amounts.parse(newVal);
-                if (parsedIncome == null || !Double.isFinite(parsedIncome)) return; // still typing
-                double incomeValue = parsedIncome;
-                if (incomeValue < 0) {
-                    UIUtils.showMessage("Income cannot be negative", true, errorLabel);
-                    return;
-                }
-                state.getIncomes().put(selectedYearMonth, incomeValue);
-                try {
-                    state.getStorage().saveIncomes(state.getIncomes());
-                    updateTotalExpenses();
-                } catch (IOException ex) {
-                    state.getIncomes().remove(selectedYearMonth);
-                    UIUtils.showMessage("Error saving incomes: " + ex.getMessage(), true, errorLabel);
-                }
-            } catch (NumberFormatException ex) {
-                UIUtils.showMessage("Invalid income: Please enter a valid number (e.g., 5000.00)", true, errorLabel);
-            }
-        });
-    }
-
-    // ======================== CORE COMPUTATION ========================
-
-    private void updateTotalExpenses() {
-        Integer selectedYear = state.getSelectedYear();
-        Month selectedMonth = state.getSelectedMonth();
-
-        if (selectedYear == null || selectedMonth == null) {
-            categoryBars.getChildren().clear();
-            state.getCategoryTotals().clear();
-            return;
-        }
-
-        YearMonth selectedYearMonth = YearMonth.of(selectedYear, selectedMonth);
-        YearMonth nowYm = YearMonth.now();
-        Map<String, Double> budgets = state.getBudgets();
-
-        // Check if this month has real imported data (drives the "Projected" labeling below)
-        boolean hasImportedData = state.monthHasImportedData(selectedYearMonth);
-
-        // Ledger items for the month; future months also include scheduled recurring
-        // bills (the ledger only generates occurrences up to today).
-        List<Expense> monthExpenses = state.monthItemsWithProjection(selectedYearMonth);
-
-        // Shared net-spend helpers — same source of truth as analytics and the status bar.
-        Map<String, Double> categoryMap = state.spendByCategory(monthExpenses);
-        double total = categoryMap.values().stream().mapToDouble(Double::doubleValue).sum();
-
-        double income = state.incomeForMonth(selectedYearMonth);
-        boolean hasActualIncome = state.actualIncome(selectedYearMonth) > 0;
-
-        boolean isProjected = selectedYearMonth.isAfter(nowYm) || (!hasImportedData && !hasActualIncome);
-        String prefix = isProjected ? "Projected " : "";
-
-        double moneySaved = income - total;
-
-        state.getCategoryTotals().setAll(categoryMap.entrySet().stream()
-                .map(entry -> new CategoryTotal(entry.getKey(), entry.getValue(),
-                        budgets.getOrDefault(entry.getKey(), 0.0)))
-                .sorted(Comparator.comparing(CategoryTotal::getCategory))
-                .collect(Collectors.toList()));
-
-        // Month-over-month comparison. For the current (partial) month compare
-        // month-to-date against the same day range of last month.
-        YearMonth prevYearMonth = selectedYearMonth.minusMonths(1);
-        double compareTotal = total;
-        double prevTotal;
-        if (selectedYearMonth.equals(nowYm)) {
-            int today = java.time.LocalDate.now().getDayOfMonth();
-            compareTotal = state.netSpend(monthExpenses.stream()
-                    .filter(e -> e.getDate().getDayOfMonth() <= today)
-                    .collect(Collectors.toList()));
-            int prevCutoff = Math.min(today, prevYearMonth.lengthOfMonth());
-            prevTotal = state.netSpend(state.expensesInMonth(prevYearMonth).stream()
-                    .filter(e -> e.getDate().getDayOfMonth() <= prevCutoff)
-                    .collect(Collectors.toList()));
-        } else {
-            prevTotal = state.netSpendForMonth(prevYearMonth);
-        }
-
-        updateHeadline(selectedYearMonth, isProjected, income, total, moneySaved, compareTotal, prevTotal);
-        renderCategoryBars(categoryMap, total);
-        updateTrendChart(selectedYearMonth);
-        updateAttention();
-        double payments = categoryMap.getOrDefault(TransactionClassifier.PAYMENTS, 0.0);
-        if (total > 0 && payments / total > 0.2) {
-            attentionBox.getChildren().add(notice("info", String.format("%.0f%% of this month's spending is \"Payments\"", payments / total * 100),
-                "These are transfers to other people or accounts. Give the regular ones a category (rent, internet…) "
-                    + "and the rest follow automatically.",
-                "Review payments", () -> onShowCategory.accept(TransactionClassifier.PAYMENTS)));
-        }
-        updateBudgetAlerts(categoryMap);
-    }
-
-    private void updateHeadline(YearMonth ym, boolean isProjected, double income, double spend,
-                                double leftOver, double compareSpend, double prevSpend) {
-        String monthName = ym.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " " + ym.getYear();
-        overviewTitle.setText(monthName);
-
-        double actualIn = state.actualIncome(ym);
-        kpiInValue.setText(fmt(income));
-        if (actualIn > 0) {
-            long count = state.expensesInMonth(ym).stream().filter(SharedState::isIncomeItem).count();
-            kpiInSub.setText(count + " payment" + (count == 1 ? "" : "s") + " received");
-        } else if (income > 0) {
-            kpiInSub.setText("Planned — no income in your statements yet");
-        } else {
-            kpiInSub.setText("Nothing received");
-        }
-
-        kpiOutValue.setText(fmt(spend));
-        if (prevSpend > 0) {
-            double pct = (compareSpend - prevSpend) / prevSpend * 100;
-            boolean partial = ym.equals(YearMonth.now());
-            kpiOutSub.setText(String.format("%s %.0f%% vs %s%s", pct >= 0 ? "▲" : "▼", Math.abs(pct),
-                ym.minusMonths(1).getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
-                partial ? " (same days)" : ""));
-        } else {
-            kpiOutSub.setText(isProjected ? "Scheduled bills plus your typical spending" : "Spending after refunds");
-        }
-
-        kpiNetValue.setText((leftOver < 0 ? "−" : "") + fmt(Math.abs(leftOver)));
-        kpiNetValue.getStyleClass().removeAll("kpi-good", "kpi-bad");
-        kpiNetValue.getStyleClass().add(leftOver >= 0 ? "kpi-good" : "kpi-bad");
-        if (income > 0) {
-            kpiNetSub.setText(leftOver >= 0
-                ? String.format("You kept %.0f%% of what came in", leftOver / income * 100)
-                : "You spent more than came in");
-        } else {
-            kpiNetSub.setText(spend > 0 ? "No income this month" : "");
-        }
-
-        ImportRegistry registry = state.getImportRegistry();
-        ImportRegistry.StatementRecord latest = registry != null ? registry.latestWithBalance() : null;
-        if (latest != null) {
-            kpiBalanceValue.setText((latest.closingBalance < 0 ? "−" : "") + fmt(Math.abs(latest.closingBalance)));
-            kpiBalanceValue.getStyleClass().removeAll("kpi-bad");
-            if (latest.closingBalance < 0) kpiBalanceValue.getStyleClass().add("kpi-bad");
-            kpiBalanceSub.setText("On " + latest.coverageEnd().format(DAY_FMT)
-                + (latest.account != null ? " · " + latest.account : ""));
-        } else {
-            kpiBalanceValue.setText("—");
-            kpiBalanceSub.setText("Shown once you import a statement");
-        }
-
-        int statements = registry != null ? registry.getStatements().size() : 0;
-        String basis = statements == 0 ? "Import a bank statement to see where your money goes."
-            : "Based on " + statements + " imported statement" + (statements == 1 ? "" : "s")
-              + ". Transfers between your own accounts are left out.";
-        if (isProjected) basis = "Projected from planned income and scheduled bills. " + basis;
-        overviewSubtitle.setText(basis);
-
-        summaryText = monthName + "\nMoney in: " + fmt(income) + "\nMoney out: " + fmt(spend)
-            + "\nLeft over: " + (leftOver < 0 ? "-" : "") + fmt(Math.abs(leftOver))
-            + (latest != null ? "\nBalance: " + fmt(latest.closingBalance) : "") + "\n";
-    }
-
-    private static final java.time.format.DateTimeFormatter DAY_FMT =
-        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
-
-    /** Horizontal bars, largest first, each with its share and (when set) its budget. */
-    private void renderCategoryBars(Map<String, Double> categoryMap, double total) {
-        categoryBars.getChildren().clear();
-        Map<String, Double> budgets = state.getBudgets();
-        double totalBudget = budgets.values().stream().filter(Objects::nonNull).mapToDouble(Double::doubleValue).sum();
-        if (totalBudget > 0) {
-            double budgeted = budgets.keySet().stream().mapToDouble(c -> categoryMap.getOrDefault(c, 0.0)).sum();
-            double left = totalBudget - budgeted;
-            categorySummaryLabel.setText(left >= 0 ? fmt(left) + " of " + fmt(totalBudget) + " budget left"
-                : fmt(-left) + " over your " + fmt(totalBudget) + " budget");
-        } else {
-            categorySummaryLabel.setText(total > 0 ? fmt(total) + " total" : "");
-        }
-
-        List<Map.Entry<String, Double>> entries = categoryMap.entrySet().stream()
-            .filter(e -> e.getValue() > 0.005)
-            .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-            .collect(Collectors.toList());
-        if (entries.isEmpty()) {
-            Label empty = new Label("No spending recorded for this month.");
-            empty.getStyleClass().add("empty-state-hint");
-            categoryBars.getChildren().add(empty);
-            return;
-        }
-        double max = entries.get(0).getValue();
-        for (Map.Entry<String, Double> e : entries) {
-            String category = e.getKey();
-            double spent = e.getValue();
-            double budget = budgets.getOrDefault(category, 0.0);
-
-            Label name = new Label(category);
-            name.getStyleClass().add("bar-name");
-            Label amount = new Label(fmt(spent));
-            amount.getStyleClass().add("bar-amount");
-            Label share = new Label(total > 0 ? String.format("%.0f%%", spent / total * 100) : "");
-            share.getStyleClass().add("bar-share");
-            Region spacer = new Region();
-            HBox.setHgrow(spacer, Priority.ALWAYS);
-            HBox top = new HBox(8, name, spacer, amount, share);
-            top.setAlignment(Pos.BASELINE_LEFT);
-
-            // Track + fill. Width is relative to the largest category, or to the budget when one is set.
-            double ratio = budget > 0 ? Math.min(spent / budget, 1.0) : spent / max;
-            Region fill = new Region();
-            fill.getStyleClass().add("bar-fill");
-            if (budget > 0) {
-                double used = spent / budget;
-                fill.getStyleClass().add(used > 1 ? "bar-fill-over" : used >= 0.8 ? "bar-fill-near" : "bar-fill-ok");
-            }
-            StackPane track = new StackPane(fill);
-            track.getStyleClass().add("bar-track");
-            StackPane.setAlignment(fill, Pos.CENTER_LEFT);
-            fill.maxWidthProperty().bind(track.widthProperty().multiply(Math.max(ratio, 0.01)));
-            fill.prefWidthProperty().bind(fill.maxWidthProperty());
-
-            VBox row = new VBox(5, top, track);
-            row.getStyleClass().add("bar-row");
-            if (budget > 0) {
-                double left = budget - spent;
-                Label note = new Label(left >= 0 ? fmt(left) + " left of " + fmt(budget)
-                    : "⚠ " + fmt(-left) + " over the " + fmt(budget) + " budget");
-                note.getStyleClass().addAll("bar-note", left >= 0 ? "bar-note-ok" : "bar-note-over");
-                row.getChildren().add(note);
-            }
-
-            ContextMenu menu = new ContextMenu();
-            MenuItem setBudget = new MenuItem(budget > 0 ? "Change budget…" : "Set a monthly budget…");
-            setBudget.setOnAction(ev -> handleSetBudget(category));
-            menu.getItems().add(setBudget);
-            if (budget > 0) {
-                MenuItem clear = new MenuItem("Remove budget");
-                clear.setOnAction(ev -> handleClearBudget(category));
-                menu.getItems().add(clear);
-            }
-            row.setOnContextMenuRequested(ev -> menu.show(row, ev.getScreenX(), ev.getScreenY()));
-            row.setOnMouseClicked(ev -> {
-                if (ev.getButton() == javafx.scene.input.MouseButton.PRIMARY) {
-                    CategoryDetailDialog.show(state, category, state.getSelectedYearMonth(),
-                        () -> onShowCategory.accept(category));
-                }
-            });
-            HoverTip.install(row, category + ": " + fmt(spent) + " this month"
-                + (budget > 0 ? " of " + fmt(budget) + " budget" : "")
-                + "\nClick for totals, trend and where it goes · right-click to set a budget");
-            categoryBars.getChildren().add(row);
-        }
-    }
-
     /** Six months of money in vs money out, ending at the selected month. */
     private void updateTrendChart(YearMonth end) {
         XYChart.Series<String, Number> in = new XYChart.Series<>();
         in.setName("Money in");
         XYChart.Series<String, Number> out = new XYChart.Series<>();
         out.setName("Money out");
-        java.time.format.DateTimeFormatter label = java.time.format.DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH);
+        DateTimeFormatter label = DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH);
         YearMonth now = YearMonth.now();
         Set<YearMonth> withData = new HashSet<>();
         for (Expense e : state.getExpenseList()) {
@@ -548,692 +449,119 @@ public class DashboardController {
         }
     }
 
-    /** Short notes about things the user should act on: uncategorised items, stale or unbalanced statements. */
-    private void updateAttention() {
-        attentionBox.getChildren().clear();
-        ImportRegistry registry = state.getImportRegistry();
-        int statements = registry != null ? registry.getStatements().size() : 0;
+    // ======================== COMING UP ========================
 
-        if (statements == 0 && state.getExpenseList().isEmpty()) {
-            attentionBox.getChildren().add(notice("info", "Start by importing a bank statement",
-                "Drop your PDF, CSV, OFX or QIF statements on the Import screen. Everything is categorised for you.",
-                "Import statements", onGoToImport));
-            return;
-        }
-
-        long uncategorized = state.getManager().getExpenses().stream()
-            .filter(e -> e.getRecurringId() == null && !e.isExcluded())
-            .filter(e -> TransactionClassifier.UNCATEGORIZED.equals(e.getCategory()))
-            .count();
-        if (uncategorized > 0) {
-            attentionBox.getChildren().add(notice("info", uncategorized + " transaction" + (uncategorized == 1 ? "" : "s")
-                    + " need a category",
-                "Pick a category once and similar transactions are sorted automatically from then on.",
-                "Sort them", onReviewUncategorized));
-        }
-        if (registry != null) {
-            long unbalanced = registry.getStatements().stream()
-                .filter(s -> s.openingBalance != null && !s.reconciled).count();
-            if (unbalanced > 0) {
-                attentionBox.getChildren().add(notice("warn", unbalanced + " statement"
-                        + (unbalanced == 1 ? " doesn't" : "s don't") + " add up",
-                    "Some lines may not have been read correctly, so totals could be off.", "See imports", onGoToImport));
-            }
-            ImportRegistry.StatementRecord latest = registry.getStatements().stream()
-                .max(Comparator.comparing(ImportRegistry.StatementRecord::coverageEnd)).orElse(null);
-            if (latest != null && latest.periodEnd != null
-                    && latest.periodEnd.isBefore(java.time.LocalDate.now().minusDays(35))) {
-                attentionBox.getChildren().add(notice("info", "Your latest statement ends "
-                        + latest.periodEnd.format(DAY_FMT),
-                    "Import a newer one to keep this overview up to date.", "Import", onGoToImport));
-            }
-        }
-    }
-
-    private HBox notice(String kind, String title, String body, String actionText, Runnable action) {
-        Label icon = new Label("warn".equals(kind) ? "⚠" : "ℹ");
-        icon.getStyleClass().addAll("notice-icon", "notice-icon-" + kind);
-        Label t = new Label(title);
-        t.getStyleClass().add("notice-title");
-        Label b = new Label(body);
-        b.getStyleClass().add("notice-body");
-        b.setWrapText(true);
-        VBox text = new VBox(2, t, b);
-        HBox.setHgrow(text, Priority.ALWAYS);
-        HBox box = new HBox(12, icon, text);
-        box.setAlignment(Pos.CENTER_LEFT);
-        box.getStyleClass().addAll("notice", "notice-" + kind);
-        if (actionText != null) {
-            Button btn = new Button(actionText);
-            btn.getStyleClass().add("secondary-button");
-            btn.setOnAction(e -> action.run());
-            box.getChildren().add(btn);
-        }
-        return box;
-    }
-
-    private static String compact(double v) {
-        return CategoryDetailDialog.compactAmount(v);
-    }
-
-    // ======================== ANOMALY DETECTION ========================
-
-    private void updateAnomalyAlerts() {
-        anomalyBox.getChildren().clear();
-        YearMonth ym = state.getSelectedYearMonth();
-        if (ym == null) return;
-
-        List<Anomaly> anomalies = anomaliesToShow(state, ym);
-        if (anomalies.isEmpty()) return;
-
-        VBox card = new VBox(8);
-        card.getStyleClass().add("card");
-        Label title = new Label("Worth a look");
-        title.getStyleClass().add("card-title");
-        card.getChildren().add(title);
-
-        int shown = 0;
-        List<HBox> overflow = new ArrayList<>();
-        Button[] moreButton = {null};
-        for (Anomaly anomaly : anomalies) {
-            Label icon = new Label(switch (anomaly.getType()) {
-                case NEW_CATEGORY -> "\u2605";      // star
-                case NEW_SUBSCRIPTION -> "\u21BB";  // circular arrow
-                case PRICE_CHANGE -> "\u2195";      // up/down arrow
-                default -> "\u26A0";                // warning sign
-            });
-            icon.getStyleClass().addAll("list-row-icon", anomaly.getSeverity() > 0.6 ? "list-row-icon-bad" : "list-row-icon-warn");
-            Label msg = new Label(anomaly.getMessage());
-            msg.getStyleClass().add("list-row-text");
-            msg.setWrapText(true);
-            HBox.setHgrow(msg, Priority.ALWAYS);
-            msg.setMaxWidth(Double.MAX_VALUE);
-
-            Button dismiss = new Button("Dismiss");
-            dismiss.getStyleClass().add("ghost-button");
-            HBox row = new HBox(10, icon, msg, dismiss);
+    private void updateUpcoming() {
+        LocalDate today = LocalDate.now();
+        List<Expense> bills = state.upcomingBills(today.plusDays(1), today.plusDays(UPCOMING_DAYS));
+        Ui.show(upcomingCard, !bills.isEmpty());
+        upcomingSummaryLabel.setText(bills.size() + " bill" + (bills.size() == 1 ? "" : "s") + " · "
+            + fmt(bills.stream().mapToDouble(state::toBase).sum()));
+        upcomingBox.getChildren().clear();
+        for (Expense bill : bills.subList(0, Math.min(MAX_UPCOMING, bills.size()))) {
+            long days = ChronoUnit.DAYS.between(today, bill.getDate());
+            String name = bill.getDescription() == null || bill.getDescription().isEmpty() ? bill.getCategory() : bill.getDescription();
+            VBox text = new VBox(1, Ui.label(name, "list-row-text"),
+                Ui.label(days == 1 ? "tomorrow" : "in " + days + " days", "faint-text"));
+            HBox.setHgrow(text, Priority.ALWAYS);
+            Label amount = Ui.label(CurrencyManager.fmt(bill.getAmount(),
+                state.getCurrencyManager().resolveExpenseCurrency(bill)), "list-row-amount");
+            amount.setMinWidth(Region.USE_PREF_SIZE);
+            HBox row = new HBox(12, Ui.label(bill.getDate().format(SHORT_DAY), "list-row-date"), text, amount);
             row.setAlignment(Pos.CENTER_LEFT);
             row.getStyleClass().add("list-row");
-            final Anomaly a = anomaly;
-            dismiss.setOnAction(e -> {
-                state.getDismissedAnomalyKeys().add(a.getDismissKey());
-                try {
-                    state.getStorage().saveDismissedAnomalies(state.getDismissedAnomalyKeys());
-                } catch (java.io.IOException ex) {
-                    System.err.println("Failed to save dismissed anomalies: " + ex.getMessage());
-                }
-                card.getChildren().remove(row);
-                // Refill from the hidden ones, so "Show N more" stays true and the card only goes when empty.
-                int at = card.getChildren().indexOf(moreButton[0]);
-                if (!overflow.isEmpty() && at >= 0) card.getChildren().add(at, overflow.remove(0));
-                if (moreButton[0] != null) {
-                    if (overflow.isEmpty()) card.getChildren().remove(moreButton[0]);
-                    else moreButton[0].setText("Show " + overflow.size() + " more");
-                }
-                if (card.getChildren().stream().noneMatch(n -> n.getStyleClass().contains("list-row"))) {
-                    anomalyBox.getChildren().clear();
-                }
-            });
-            // The most important few show straight away; the rest are one click away.
-            if (shown < 4) card.getChildren().add(row);
-            else overflow.add(row);
-            shown++;
+            upcomingBox.getChildren().add(row);
         }
-        if (!overflow.isEmpty()) {
-            Button more = new Button("Show " + overflow.size() + " more");
-            more.getStyleClass().add("ghost-button");
-            moreButton[0] = more;
-            more.setOnAction(e -> {
-                int at = card.getChildren().indexOf(more);
-                card.getChildren().remove(more);
-                card.getChildren().addAll(at, overflow);
-                overflow.clear();
-            });
-            card.getChildren().add(more);
+        if (bills.size() > MAX_UPCOMING) {
+            upcomingBox.getChildren().add(Ui.label("and " + (bills.size() - MAX_UPCOMING) + " more", "faint-text"));
         }
-        anomalyBox.getChildren().add(card);
     }
 
-    /** The unusual-spending notes the Overview shows for {@code ym} (not yet dismissed). */
-    static List<Anomaly> anomaliesToShow(SharedState state, YearMonth ym) {
-        // The full ledger: the detector needs the recurring occurrences to recognise the
-        // imports that pay them (and not flag your rent as "large" every month).
-        List<Anomaly> anomalies = AnomalyDetector.detect(
-            new ArrayList<>(state.getExpenseList()),
-            ym, state.getCurrencySymbol(),
-            state.getCurrencyManager(), state.getRecurringCoverage());
-        anomalies.removeIf(a -> state.getDismissedAnomalyKeys().contains(a.getDismissKey()));
-        // "Uncategorized is unusually high" repeats the needs-a-category note. Subscription
-        // notes (new price, new subscription, charged twice) still matter for a fresh import.
-        EnumSet<Anomaly.AnomalyType> byCategory = EnumSet.of(Anomaly.AnomalyType.AMOUNT_OUTLIER,
-            Anomaly.AnomalyType.LARGE_TRANSACTION, Anomaly.AnomalyType.SPENDING_SPIKE);
-        anomalies.removeIf(a -> byCategory.contains(a.getType()) && a.getExpense() != null
-            && TransactionClassifier.UNCATEGORIZED.equals(a.getExpense().getCategory()));
-        return anomalies;
-    }
+    // ======================== GOALS, DEBTS, EXCHANGE RATES ========================
 
-    // ======================== UPCOMING BILL REMINDERS ========================
-
-    private static final int REMINDER_WINDOW_DAYS = 14;
-
-    private void updateRemindersPanel() {
-        remindersBox.getChildren().clear();
-        java.time.LocalDate today = java.time.LocalDate.now();
-        List<Expense> upcoming = state.getManager().getUpcomingRecurring(
-            today.plusDays(1), today.plusDays(REMINDER_WINDOW_DAYS));
-        // Bills are money going out — drop income, refunds, and excluded series.
-        upcoming.removeIf(e -> e.isIncome() || e.isRefund() || e.isExcluded());
-        if (upcoming.isEmpty()) return;
-
-        double totalBase = upcoming.stream()
-            .mapToDouble(e -> state.getCurrencyManager().toBase(e.getAmount(), e.getCurrency()))
-            .sum();
-
-        VBox card = new VBox(8);
-        card.getStyleClass().add("card");
-        Label title = new Label("Coming up in the next " + REMINDER_WINDOW_DAYS + " days");
-        title.getStyleClass().add("card-title");
-        Label total = new Label(upcoming.size() + " bill" + (upcoming.size() == 1 ? "" : "s") + " · " + fmt(totalBase));
-        total.getStyleClass().add("muted-text");
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(8, title, spacer, total);
-        header.setAlignment(Pos.BASELINE_LEFT);
-        card.getChildren().add(header);
-
-        int shown = 0;
-        for (Expense bill : upcoming) {
-            if (shown >= 6) {
-                Label more = new Label("+" + (upcoming.size() - shown) + " more");
-                more.getStyleClass().add("faint-text");
-                card.getChildren().add(more);
-                break;
-            }
-            long days = java.time.temporal.ChronoUnit.DAYS.between(today, bill.getDate());
-            String due = days == 1 ? "tomorrow" : "in " + days + " days";
-            String name = bill.getDescription() != null && !bill.getDescription().isEmpty()
-                ? bill.getDescription() : bill.getCategory();
-
-            Label when = new Label(bill.getDate().format(java.time.format.DateTimeFormatter.ofPattern("d MMM")));
-            when.getStyleClass().add("list-row-date");
-            Label text = new Label(name);
-            text.getStyleClass().add("list-row-text");
-            Label dueLabel = new Label(due);
-            dueLabel.getStyleClass().add("faint-text");
-            VBox textBox = new VBox(1, text, dueLabel);
-            HBox.setHgrow(textBox, Priority.ALWAYS);
-            String code = bill.getCurrency() != null ? bill.getCurrency()
-                : state.getCurrencyManager().getBaseCurrency();
-            Label amt = new Label(UIUtils.fmt(bill.getAmount(), CurrencyManager.getSymbol(code)));
-            amt.getStyleClass().add("list-row-amount");
-            HBox row = new HBox(12, when, textBox, amt);
-            row.setAlignment(Pos.CENTER_LEFT);
-            row.getStyleClass().add("list-row");
-            card.getChildren().add(row);
-            shown++;
-        }
-        remindersBox.getChildren().add(card);
-    }
-
-    // ======================== SAVINGS GOALS ========================
-
-    private void updateGoalsPanel() {
+    private void updateGoals() {
         goalsProgressBox.getChildren().clear();
-        List<SavingsGoal> goals = state.getSavingsGoals();
-
-        if (goals.isEmpty()) {
-            Label hint = new Label("Saving for something? Add a goal with Manage and track it here.");
-            hint.getStyleClass().add("empty-state-hint");
-            hint.setWrapText(true);
-            goalsProgressBox.getChildren().add(hint);
-            return;
+        if (state.getSavingsGoals().isEmpty()) {
+            goalsProgressBox.getChildren().add(Ui.wrapped("Saving for something? Add a goal and track it here.", "empty-state-hint"));
         }
-
-        for (SavingsGoal goal : goals) {
+        for (SavingsGoal goal : state.getSavingsGoals()) {
             double saved = state.getGoalContributions().stream()
-                .filter(c -> c.getGoalId().equals(goal.getId()))
-                .mapToDouble(GoalContribution::getAmount).sum();
-            double pct = goal.getTargetAmount() > 0 ? saved / goal.getTargetAmount() : 0;
-
-            HBox row = new HBox(10);
-            row.setAlignment(Pos.CENTER_LEFT);
-
-            Label nameLabel = new Label(goal.getName());
-            nameLabel.getStyleClass().add("bar-name");
-            nameLabel.setMinWidth(120);
-
-            ProgressBar bar = new ProgressBar(Math.min(pct, 1.0));
-            bar.setPrefWidth(200);
-            bar.setPrefHeight(16);
-            if (pct >= 1.0) bar.getStyleClass().add("progress-done");
-            HBox.setHgrow(bar, Priority.ALWAYS);
-
-            Label pctLabel = new Label(String.format("%.0f%%", pct * 100));
-            pctLabel.getStyleClass().addAll("bar-amount", pct >= 1.0 ? "kpi-good" : "bar-amount");
-            pctLabel.setMinWidth(45);
-
-            Label amountLabel = new Label(fmt(saved) + " / " + fmt(goal.getTargetAmount()));
-            amountLabel.getStyleClass().add("muted-text");
-
-            row.getChildren().addAll(nameLabel, bar, pctLabel, amountLabel);
-
-            if (goal.getDeadline() != null) {
-                long daysLeft = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), goal.getDeadline());
-                String deadlineText = daysLeft > 0 ? daysLeft + " days left" : (daysLeft == 0 ? "Due today" : Math.abs(daysLeft) + " days overdue");
-                Label deadlineLabel = new Label(deadlineText);
-                deadlineLabel.getStyleClass().add(daysLeft < 0 ? "bar-note-over" : "faint-text");
-                row.getChildren().add(deadlineLabel);
-            }
-
+                .filter(c -> c.getGoalId().equals(goal.getId())).mapToDouble(GoalContribution::getAmount).sum();
+            double ratio = goal.getTargetAmount() > 0 ? saved / goal.getTargetAmount() : 0;
+            VBox row = Ui.barRow(goal.getName(), fmt(saved), String.format("%.0f%%", ratio * 100), ratio,
+                ratio >= 1 ? "bar-fill-ok" : null);
+            row.getChildren().add(goalNote(goal, saved));
+            Ui.clickable(row, () -> GoalDialog.open(state, goal));
+            HoverTip.install(row, "Click to add money or change it");
             goalsProgressBox.getChildren().add(row);
         }
     }
 
-    @FXML
-    private void handleManageGoals() {
-        new GoalManagementDialog(state).show();
-        updateGoalsPanel();
-    }
-
-    // ======================== BUDGET ALERTS ========================
-
-    /** One note listing categories that went over budget (the bars show the rest). */
-    private void updateBudgetAlerts(Map<String, Double> categoryMap) {
-        budgetAlertBox.getChildren().clear();
-        Map<String, Double> budgets = state.getBudgets();
-        if (budgets.isEmpty()) return;
-
-        List<BudgetAlert> over = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : categoryMap.entrySet()) {
-            double budget = budgets.getOrDefault(entry.getKey(), 0.0);
-            if (budget > 0 && entry.getValue() > budget) {
-                over.add(new BudgetAlert(entry.getKey(), entry.getValue(), budget));
-            }
+    /** What's left, and what that takes each month when there's a deadline. */
+    private Label goalNote(SavingsGoal goal, double saved) {
+        double toGo = goal.getTargetAmount() - saved;
+        if (toGo <= 0) return Ui.wrapped("Reached", "bar-note", "bar-note-ok");
+        if (goal.getDeadline() == null) return Ui.wrapped(fmt(toGo) + " to go", "bar-note");
+        LocalDate today = LocalDate.now();
+        if (goal.getDeadline().isBefore(today)) {
+            return Ui.wrapped(fmt(toGo) + " short; was due " + goal.getDeadline().format(DAY), "bar-note", "bar-note-over");
         }
-        if (over.isEmpty()) return;
-        over.sort(Comparator.comparingDouble(BudgetAlert::getPercentUsed).reversed());
-
-        List<String> parts = new ArrayList<>();
-        for (BudgetAlert a : over) {
-            parts.add(a.getCategory() + " by " + fmt(a.getSpentAmount() - a.getBudgetAmount()));
-        }
-        String title = over.size() == 1 ? over.get(0).getCategory() + " is over budget"
-            : over.size() + " categories are over budget";
-        budgetAlertBox.getChildren().add(notice("warn", title, "Over: " + String.join(" · ", parts) + ".", null, null));
+        long months = Math.max(1, Math.round(ChronoUnit.DAYS.between(today, goal.getDeadline()) / 30.44));
+        return Ui.wrapped(fmt(toGo) + " to go by " + goal.getDeadline().format(DAY) + " · "
+            + fmt(toGo / months) + " a month", "bar-note");
     }
-
-    // ======================== BUDGET HANDLERS ========================
-
-    private void handleSetBudget(String category) {
-        Double current = state.getBudgets().get(category);
-        TextInputDialog dialog = new TextInputDialog(current != null && current > 0 ? String.format("%.2f", current) : "");
-        dialog.initOwner(state.getStage());
-        dialog.setTitle("Monthly budget");
-        dialog.setHeaderText("Monthly budget for " + category);
-        dialog.setContentText("Amount:");
-        UIUtils.applyStylesheet(dialog.getDialogPane());
-
-        dialog.showAndWait().ifPresent(input -> {
-            Double parsed = input.isBlank() ? Double.valueOf(0.0) : Amounts.parse(input);
-            if (parsed == null || parsed < 0) {
-                UIUtils.showMessage("Enter a positive amount", true, errorLabel);
-                return;
-            }
-            Map<String, Double> budgets = state.getBudgets();
-            if (parsed > 0) budgets.put(category, parsed); else budgets.remove(category);
-            try {
-                state.getStorage().saveBudgets(budgets);
-            } catch (IOException ex) {
-                UIUtils.showMessage("Error saving budget: " + ex.getMessage(), true, errorLabel);
-                return;
-            }
-            state.requestRefresh();
-            Toast.show(parsed > 0 ? "Budget set for " + category : "Budget removed for " + category);
-        });
-    }
-
-    private void handleClearBudget(String category) {
-        state.getBudgets().remove(category);
-        try {
-            state.getStorage().saveBudgets(state.getBudgets());
-        } catch (IOException ex) {
-            UIUtils.showMessage("Error saving budget: " + ex.getMessage(), true, errorLabel);
-            return;
-        }
-        state.requestRefresh();
-        Toast.show("Budget removed for " + category);
-    }
-
-    // ======================== INCOME HANDLERS ========================
 
     @FXML
-    private void handleDeleteIncome() {
-        Expense selected = incomeTable.getSelectionModel().getSelectedItem();
-        if (selected == null) {
-            incomeErrorLabel.setText("Select an income entry to delete.");
-            incomeErrorLabel.getStyleClass().setAll("error-label", "error-message");
-            return;
-        }
+    private void handleAddGoal() { GoalDialog.open(state, null); }
 
-        Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
-        confirmation.initOwner(state.getStage());
-        confirmation.setTitle("Delete Income");
-        confirmation.setHeaderText(null);
-        confirmation.setContentText("Delete this income entry (" + fmt(selected.getAmount()) + ")?");
-        confirmation.getDialogPane().getStylesheets().add(
-                getClass().getResource("/styles.css").toExternalForm());
-
-        Optional<ButtonType> result = confirmation.showAndWait();
-        if (result.isPresent() && result.get() == ButtonType.OK) {
-            state.getManager().executeCommand(new DeleteExpenseCommand(state.getManager(), selected));
-            try {
-                state.saveExpenses();
-                // Deleting a recurring occurrence skips that date; persist it or it returns on restart.
-                state.saveRecurringOverrides();
-                state.syncExpenseList();
-                state.requestRefresh();
-                incomeErrorLabel.setText("Income deleted.");
-                incomeErrorLabel.getStyleClass().setAll("error-label", "success-message");
-            } catch (Exception ex) {
-                state.getManager().rollbackLastCommand();
-                incomeErrorLabel.setText("Error: " + ex.getMessage());
-                incomeErrorLabel.getStyleClass().setAll("error-label", "error-message");
-            }
-        }
-    }
-
-    private void refreshIncomeTable() {
-        Integer selectedYear = state.getSelectedYear();
-        Month selectedMonth = state.getSelectedMonth();
-        if (selectedYear == null || selectedMonth == null) {
-            state.getIncomeList().clear();
-            incomeTabSummary.setText("");
-            return;
-        }
-        YearMonth selectedYearMonth = YearMonth.of(selectedYear, selectedMonth);
-        List<Expense> monthIncome = state.getManager().getExpenses().stream()
-                .filter(e -> SharedState.isIncomeItem(e) && YearMonth.from(e.getDate()).equals(selectedYearMonth))
-                .sorted(Comparator.comparing(Expense::getDate).reversed())
-                .collect(Collectors.toList());
-        state.getIncomeList().setAll(monthIncome);
-        if (monthIncome.isEmpty()) {
-            incomeTabSummary.setText("No income this month.");
-        } else {
-            double total = monthIncome.stream().mapToDouble(this::toBase).sum();
-            incomeTabSummary.setText(String.format("%d transaction(s) \u2014 Total: %s", monthIncome.size(), fmt(total)));
-        }
-    }
-
-    private void updateIncomeField() {
-        suppressIncomeListener = true;
-        suppressRecurringIncomeListener = true;
-        try {
-            // Populate recurring income field with stored value
-            double recurringIncome = state.getRecurringIncome();
-            String currentRecurring = recurringIncomeField.getText();
-            // Locale.ROOT: this is read back with Amounts.parse, and en_ZA would write "15000,00".
-            String expectedRecurring = recurringIncome > 0 ? String.format(Locale.ROOT, "%.2f", recurringIncome) : "";
-            Double shown = Amounts.parse(currentRecurring);
-            boolean same = shown != null ? Math.abs(shown - recurringIncome) < 0.005 : recurringIncome == 0;
-            if (!same && !recurringIncomeField.isFocused()) {
-                recurringIncomeField.setText(expectedRecurring);
-            }
-
-            Integer selectedYear = state.getSelectedYear();
-            Month selectedMonth = state.getSelectedMonth();
-            if (selectedYear == null || selectedMonth == null) {
-                incomeField.setText("");
-                incomeField.setPromptText("Leave empty to use default");
-                return;
-            }
-            YearMonth selectedYearMonth = YearMonth.of(selectedYear, selectedMonth);
-            Double monthProjected = state.getIncomes().get(selectedYearMonth);
-            if (incomeField.isFocused()) {
-                // Leave what the user is typing alone.
-            } else if (monthProjected != null) {
-                incomeField.setText(String.format(Locale.ROOT, "%.2f", monthProjected));
-                incomeField.setPromptText("Clear to use default");
-            } else {
-                incomeField.setText("");
-                incomeField.setPromptText(recurringIncome > 0
-                        ? String.format("Using default: %.2f", recurringIncome)
-                        : "Set projected income");
-            }
-        } finally {
-            suppressIncomeListener = false;
-            suppressRecurringIncomeListener = false;
-        }
-    }
-
-    // ======================== HELPERS ========================
-
-    private String fmt(double amount) {
-        return UIUtils.fmt(amount, state.getCurrencySymbol());
-    }
-
-    private double toBase(Expense e) {
-        return state.getCurrencyManager().toBase(e.getAmount(), e.getCurrency());
-    }
-
-    // ======================== DEBT SUMMARY ========================
-
-    private void updateDebtSummary() {
+    private void updateDebts() {
+        Ui.show(debtSummaryBox, !state.getDebts().isEmpty());
         debtSummaryContent.getChildren().clear();
-        if (state.getDebts().isEmpty()) {
-            debtSummaryBox.setVisible(false);
-            debtSummaryBox.setManaged(false);
-            return;
-        }
-        debtSummaryBox.setVisible(true);
-        debtSummaryBox.setManaged(true);
-
-        double totalBalance = 0;
-        double totalMonthly = 0;
-
+        double owed = 0, monthly = 0;
         for (Debt debt : state.getDebts()) {
-            // Manual payments + imported payments matching the debt's keyword; with none,
-            // the scheduled balance (estimated). Amounts are in the debt's own currency.
+            // Manual payments plus imported ones matching the debt's keyword; with none, the
+            // scheduled balance (estimated). Amounts are in the debt's own currency.
             Debt.BalanceStatus status = state.debtStatus(debt);
-            double balance = status.balance;
             double payment = debt.getMonthlyPayment() > 0 ? debt.getMonthlyPayment() : debt.calculateMonthlyPayment();
-            double progress = debt.getPrincipal() > 0
-                ? Math.max(0, Math.min(1, (debt.getPrincipal() - balance) / debt.getPrincipal()))
-                : (balance <= 0.01 ? 1 : 0);
+            boolean paidOff = status.balance <= 0.01;
+            double progress = debt.getPrincipal() > 0 ? (debt.getPrincipal() - status.balance) / debt.getPrincipal() : paidOff ? 1 : 0;
+            owed += state.debtToBase(debt, status.balance);
+            if (!paidOff) monthly += state.debtToBase(debt, payment);
 
-            // Totals mix debts in different currencies, so sum in the base currency.
-            totalBalance += state.debtToBase(debt, balance);
-            if (balance > 0.01) totalMonthly += state.debtToBase(debt, payment);
-
-            javafx.scene.layout.HBox row = new javafx.scene.layout.HBox(10);
-            row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-
-            Label nameLabel = new Label(debt.getName());
-            nameLabel.getStyleClass().add("bar-name");
-            nameLabel.setMinWidth(120);
-
-            javafx.scene.control.ProgressBar bar = new javafx.scene.control.ProgressBar(progress);
-            bar.setPrefWidth(120);
-            bar.setPrefHeight(14);
-            if (balance <= 0.01) bar.getStyleClass().add("progress-done");
-
-            String balText = debt.getCurrency() != null && CurrencyManager.CURRENCIES.containsKey(debt.getCurrency())
-                ? CurrencyManager.fmt(balance, debt.getCurrency())
-                : UIUtils.fmt(balance, state.getCurrencySymbol());
-            Label balLabel = new Label(balText + " remaining" + (status.estimated ? " (est.)" : ""));
-            balLabel.getStyleClass().add("muted-text");
-
-            row.getChildren().addAll(nameLabel, bar, balLabel);
+            String currency = CurrencyManager.CURRENCIES.containsKey(debt.getCurrency()) ? debt.getCurrency()
+                : state.getCurrencyManager().getBaseCurrency();
+            VBox row = Ui.barRow(debt.getName(), CurrencyManager.fmt(status.balance, currency), null, progress,
+                paidOff ? "bar-fill-ok" : null);
+            row.getChildren().add(Ui.label(paidOff ? "Paid off" : String.format("%.0f%% paid off%s",
+                Math.max(0, progress) * 100, status.estimated ? ", estimated" : ""), "bar-note"));
             debtSummaryContent.getChildren().add(row);
         }
-
-        Label totalLine = new Label(String.format("%s owed in total · %s a month in repayments",
-            UIUtils.fmt(totalBalance, state.getCurrencySymbol()),
-            UIUtils.fmt(totalMonthly, state.getCurrencySymbol())));
-        totalLine.getStyleClass().add("card-footer");
-        debtSummaryContent.getChildren().add(totalLine);
+        debtSummaryContent.getChildren().add(Ui.wrapped(
+            fmt(owed) + " owed · " + fmt(monthly) + " a month in repayments", "card-footer"));
     }
 
-    // ======================== EXCHANGE RATES ========================
-
-    private void updateExchangeRatesPanel() {
+    private void updateExchangeRates() {
+        CurrencyManager cm = state.getCurrencyManager();
+        Set<String> missing = new TreeSet<>();
+        for (Expense e : state.getExpenseList()) {
+            if (e.getCurrency() != null && !e.getCurrency().equals(cm.getBaseCurrency()) && !cm.hasRate(e.getCurrency())) {
+                missing.add(e.getCurrency());
+            }
+        }
+        Ui.show(exchangeRatesBox, !cm.getExchangeRates().isEmpty() || !missing.isEmpty());
         exchangeRatesContent.getChildren().clear();
-        Map<String, Double> rates = state.getCurrencyManager().getExchangeRates();
-        String baseCurrency = state.getCurrencyManager().getBaseCurrency();
-
-        // Check if any expenses use foreign currencies
-        boolean hasForeignExpenses = state.getExpenseList().stream()
-            .anyMatch(e -> e.getCurrency() != null && !e.getCurrency().equals(baseCurrency));
-
-        if (rates.isEmpty() && !hasForeignExpenses) {
-            exchangeRatesBox.setVisible(false);
-            exchangeRatesBox.setManaged(false);
-            return;
-        }
-        exchangeRatesBox.setVisible(true);
-        exchangeRatesBox.setManaged(true);
-
-        Label baseLabel = new Label("Base: " + CurrencyManager.getDisplayName(baseCurrency));
-        baseLabel.getStyleClass().add("muted-text");
-        exchangeRatesContent.getChildren().add(baseLabel);
-
-        for (Map.Entry<String, Double> entry : rates.entrySet()) {
-            Label rateLabel = new Label(String.format("1 %s = %.4f %s", entry.getKey(), entry.getValue(), baseCurrency));
-            rateLabel.getStyleClass().add("list-row-text");
-            exchangeRatesContent.getChildren().add(rateLabel);
-        }
-
-        if (rates.isEmpty()) {
-            Label hint = new Label("No rates yet. Use Edit to add them.");
-            hint.getStyleClass().add("empty-state-hint");
-            exchangeRatesContent.getChildren().add(hint);
+        cm.getExchangeRates().forEach((code, rate) -> exchangeRatesContent.getChildren().add(
+            Ui.label(String.format(Locale.ROOT, "1 %s = %.4f %s", code, rate, cm.getBaseCurrency()), "list-row-text")));
+        if (!missing.isEmpty()) {
+            exchangeRatesContent.getChildren().add(Ui.wrapped("No rate for " + String.join(", ", missing)
+                + " yet, so it's counted 1:1.", "bar-note", "bar-note-over"));
         }
     }
 
     @FXML
-    private void handleEditExchangeRates() {
-        String baseCurrency = state.getCurrencyManager().getBaseCurrency();
-        Map<String, Double> currentRates = new LinkedHashMap<>(state.getCurrencyManager().getExchangeRates());
+    private void handleEditExchangeRates() { ExchangeRatesDialog.open(state); }
 
-        javafx.scene.layout.VBox content = new javafx.scene.layout.VBox(10);
-        content.setPadding(new javafx.geometry.Insets(15));
-        content.getStyleClass().add("root-pane");
+    private String fmt(double amount) { return UIUtils.fmt(amount, state.getCurrencySymbol()); }
 
-        Label header = new Label("Exchange rates relative to " + baseCurrency);
-        header.getStyleClass().add("section-title");
-        header.setWrapText(true);
-
-        Label helpText = new Label("Enter how many " + baseCurrency + " one unit of each foreign currency is worth.");
-        helpText.setStyle("-fx-text-fill: #B0B0B0; -fx-font-size: 12px;");
-        helpText.setWrapText(true);
-
-        javafx.scene.layout.VBox ratesBox = new javafx.scene.layout.VBox(8);
-        Map<String, javafx.scene.control.TextField> rateFields = new LinkedHashMap<>();
-
-        // Collect currencies used in expenses
-        Set<String> usedCurrencies = new LinkedHashSet<>();
-        for (Expense e : state.getExpenseList()) {
-            if (e.getCurrency() != null && !e.getCurrency().equals(baseCurrency)) {
-                usedCurrencies.add(e.getCurrency());
-            }
-        }
-        // Also include existing rate keys
-        usedCurrencies.addAll(currentRates.keySet());
-
-        // Common currencies to offer
-        for (String code : CurrencyManager.getCurrencyCodes()) {
-            if (!code.equals(baseCurrency) && (usedCurrencies.contains(code) || currentRates.containsKey(code))) {
-                addRateField(ratesBox, rateFields, code, baseCurrency, currentRates);
-            }
-        }
-
-        // Add button for additional currencies
-        javafx.scene.control.ComboBox<String> addCurrencyCombo = new javafx.scene.control.ComboBox<>();
-        addCurrencyCombo.setPromptText("Add currency...");
-        addCurrencyCombo.getStyleClass().add("combo-box");
-        java.util.List<String> available = new java.util.ArrayList<>();
-        for (String code : CurrencyManager.getCurrencyCodes()) {
-            if (!code.equals(baseCurrency) && !rateFields.containsKey(code)) {
-                available.add(code);
-            }
-        }
-        addCurrencyCombo.setItems(javafx.collections.FXCollections.observableArrayList(available));
-        addCurrencyCombo.setOnAction(e -> {
-            String selected = addCurrencyCombo.getValue();
-            if (selected != null && !rateFields.containsKey(selected)) {
-                addRateField(ratesBox, rateFields, selected, baseCurrency, currentRates);
-                addCurrencyCombo.getItems().remove(selected);
-                addCurrencyCombo.setValue(null);
-            }
-        });
-
-        javafx.scene.layout.HBox addRow = new javafx.scene.layout.HBox(8, new Label("Add:"), addCurrencyCombo);
-        addRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-        ((Label) addRow.getChildren().get(0)).setStyle("-fx-text-fill: #E0E0E0;");
-
-        content.getChildren().addAll(header, helpText, ratesBox, addRow);
-
-        javafx.scene.control.ScrollPane scrollPane = new javafx.scene.control.ScrollPane(content);
-        scrollPane.setFitToWidth(true);
-        scrollPane.setPrefSize(450, 400);
-        scrollPane.setStyle("-fx-background-color: transparent; -fx-background: #191c20;");
-
-        javafx.scene.control.Alert dialog = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.NONE);
-        dialog.initOwner(state.getStage());
-        dialog.setTitle("Exchange Rates");
-        dialog.getDialogPane().setContent(scrollPane);
-        dialog.getDialogPane().getButtonTypes().addAll(
-            javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
-        dialog.getDialogPane().getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-
-        dialog.showAndWait().ifPresent(result -> {
-            if (result == javafx.scene.control.ButtonType.OK) {
-                Map<String, Double> newRates = new LinkedHashMap<>();
-                for (Map.Entry<String, javafx.scene.control.TextField> entry : rateFields.entrySet()) {
-                    String text = entry.getValue().getText().trim();
-                    if (!text.isEmpty()) {
-                        try {
-                            double rate = Double.parseDouble(text);
-                            if (rate > 0) newRates.put(entry.getKey(), rate);
-                        } catch (NumberFormatException ignored) {}
-                    }
-                }
-                state.getCurrencyManager().setExchangeRates(newRates);
-                try {
-                    state.getStorage().saveExchangeRates(baseCurrency, newRates);
-                } catch (java.io.IOException ex) {
-                    System.err.println("Error saving exchange rates: " + ex.getMessage());
-                }
-                state.requestRefresh();
-            }
-        });
-    }
-
-    private void addRateField(javafx.scene.layout.VBox ratesBox,
-                              Map<String, javafx.scene.control.TextField> rateFields,
-                              String code, String baseCurrency,
-                              Map<String, Double> currentRates) {
-        javafx.scene.layout.HBox row = new javafx.scene.layout.HBox(8);
-        row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-
-        Label label = new Label(String.format("1 %s =", CurrencyManager.getDisplayName(code)));
-        label.setStyle("-fx-text-fill: #E0E0E0; -fx-font-size: 13px; -fx-min-width: 140;");
-
-        javafx.scene.control.TextField field = new javafx.scene.control.TextField();
-        field.setPromptText("Rate in " + baseCurrency);
-        field.getStyleClass().add("text-field");
-        field.setPrefWidth(120);
-        if (currentRates.containsKey(code)) {
-            field.setText(String.valueOf(currentRates.get(code)));
-        }
-
-        Label unitLabel = new Label(baseCurrency);
-        unitLabel.setStyle("-fx-text-fill: #B0B0B0; -fx-font-size: 13px;");
-
-        row.getChildren().addAll(label, field, unitLabel);
-        ratesBox.getChildren().add(row);
-        rateFields.put(code, field);
-    }
-
-    // --- Public accessors for MainController's copyable view content ---
-
+    private String signed(double amount) { return (amount < 0 ? "−" : "") + fmt(Math.abs(amount)); }
 }

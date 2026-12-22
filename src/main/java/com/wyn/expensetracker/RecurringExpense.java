@@ -46,5 +46,12 @@ public class RecurringExpense extends Expense {
 }
 
 enum RecurrenceType {
-    DAILY, WEEKLY, BIWEEKLY, MONTHLY, QUARTERLY, YEARLY
+    DAILY("Daily"), WEEKLY("Weekly"), BIWEEKLY("Every 2 weeks"), MONTHLY("Monthly"), QUARTERLY("Quarterly"), YEARLY("Yearly");
+
+    private final String label;
+
+    RecurrenceType(String label) { this.label = label; }
+
+    /** For showing to people. The name itself is what's stored in files. */
+    String label() { return label; }
 }

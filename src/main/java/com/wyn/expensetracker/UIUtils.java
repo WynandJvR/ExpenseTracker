@@ -39,6 +39,33 @@ public final class UIUtils {
         } catch (Exception ignored) { /* styling is best-effort */ }
     }
 
+    /** A small panel that floats over the window and closes on Esc or a click elsewhere. */
+    static javafx.stage.Popup popup(javafx.scene.layout.Region content) {
+        javafx.stage.Popup popup = new javafx.stage.Popup();
+        content.getStyleClass().add("popover");
+        popup.getContent().add(content);
+        popup.setAutoHide(true);
+        popup.setHideOnEscape(true);
+        return popup;
+    }
+
+    static void showBelow(javafx.stage.Popup popup, Node anchor) {
+        javafx.geometry.Bounds b = anchor.localToScreen(anchor.getBoundsInLocal());
+        popup.show(anchor, b.getMinX(), b.getMaxY() + 4);
+    }
+
+    /** Asks before something that can't be undone. The button says what will happen, never just "OK". */
+    static boolean confirm(javafx.stage.Window owner, String title, String body, String actionText) {
+        ButtonType act = new ButtonType(actionText, ButtonBar.ButtonData.OK_DONE);
+        Alert alert = new Alert(Alert.AlertType.NONE, body, ButtonType.CANCEL, act);
+        if (owner != null) alert.initOwner(owner);
+        alert.setTitle(title);
+        alert.setHeaderText(title);
+        applyStylesheet(alert.getDialogPane());
+        alert.getDialogPane().lookupButton(act).getStyleClass().add("danger-button");
+        return alert.showAndWait().orElse(ButtonType.CANCEL) == act;
+    }
+
     /** Pseudo-class toggled on input fields that currently hold invalid values (styled in styles.css). */
     public static final PseudoClass INVALID = PseudoClass.getPseudoClass("invalid");
 
@@ -224,10 +251,9 @@ public final class UIUtils {
             expense.getDescription() != null ? expense.getDescription() : "");
     }
 
-    public static void copyExpenseToClipboard(Expense expense, String currencySymbol) {
-        if (expense == null) return;
+    static void copyToClipboard(String text) {
         ClipboardContent content = new ClipboardContent();
-        content.putString(clipboardText(expense, currencySymbol));
+        content.putString(text);
         Clipboard.getSystemClipboard().setContent(content);
     }
 

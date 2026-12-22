@@ -138,11 +138,7 @@ public class StatementImporter {
             item.setSourceFile(file.getName());
             TransactionClassifier.classify(item, userRules);
         }
-        // Key on the account number's last digits: banks rename products ("Easy Account") between statements.
-        String label = Objects.toString(p.statement.getAccountLabel(), "");
-        String digits = label.replaceAll("\\D", "");
-        String accountKey = p.statement.getBankName() + ":" + (digits.isEmpty() ? label : digits);
-        ImportRegistry.assignFingerprints(items, accountKey);
+        ImportRegistry.assignFingerprints(items, ImportRegistry.accountKey(p.statement.getBankName(), p.statement.getAccountLabel()));
 
         // Existing manual (non-imported) entries that exactly match an imported line.
         List<Expense> manual = new ArrayList<>();

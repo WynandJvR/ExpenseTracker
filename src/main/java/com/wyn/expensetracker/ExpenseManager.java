@@ -72,6 +72,9 @@ public class ExpenseManager {
         }
     }
 
+    /** The change that {@link #undo()} would reverse, or null. */
+    Command lastCommand() { return undoStack.isEmpty() ? null : undoStack.peek(); }
+
     public boolean canUndo() {
         return !undoStack.isEmpty();
     }
@@ -273,14 +276,14 @@ public class ExpenseManager {
         int updated = 0;
         for (Expense e : expenses) {
             if (oldCategory.equals(e.getCategory())) {
-                e.setCategory(newCategory);
+                TransactionType.recategorize(e, newCategory);
                 updated++;
             }
         }
         boolean changed = updated > 0;
         for (RecurringExpense r : baseRecurringExpenses) {
             if (oldCategory.equals(r.getCategory())) {
-                r.setCategory(newCategory);
+                TransactionType.recategorize(r, newCategory);
                 changed = true;
             }
         }
@@ -300,6 +303,7 @@ public class ExpenseManager {
     /** Category snapshot that also remembers per-occurrence override categories (by key). */
     private static final class CategorySnapshot extends IdentityHashMap<Expense, String> {
         final Map<String, String> overrideCategories = new HashMap<>();
+        final Map<Expense, Boolean> excluded = new IdentityHashMap<>();
     }
 
     /**
@@ -310,6 +314,7 @@ public class ExpenseManager {
         CategorySnapshot snapshot = new CategorySnapshot();
         for (Expense e : expenses) snapshot.put(e, e.getCategory());
         for (RecurringExpense r : baseRecurringExpenses) snapshot.put(r, r.getCategory());
+        for (Expense e : snapshot.keySet()) snapshot.excluded.put(e, e.isExcluded());
         for (OccurrenceOverride o : occurrenceOverrides.values()) {
             snapshot.overrideCategories.put(o.key(), o.getCategory());
         }
@@ -322,6 +327,7 @@ public class ExpenseManager {
             entry.getKey().setCategory(entry.getValue());
         }
         if (snapshot instanceof CategorySnapshot cs) {
+            cs.excluded.forEach(Expense::setExcluded);
             for (Map.Entry<String, String> entry : cs.overrideCategories.entrySet()) {
                 OccurrenceOverride o = occurrenceOverrides.get(entry.getKey());
                 if (o != null) o.setCategory(entry.getValue());

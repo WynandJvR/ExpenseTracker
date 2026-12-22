@@ -150,10 +150,9 @@ class CalculationAuditRound3Test {
         ledger.add(transfer);
         ledger.add(refund);
 
-        List<Expense> input = RecurringController.detectionInput(ledger);
-        assertFalse(input.contains(transfer));
-        assertFalse(input.contains(refund));
-        assertEquals(4, input.size());
+        List<Subscription> found = SubscriptionFinder.find(ledger, new CurrencyManager());
+        assertEquals(1, found.size());
+        assertEquals(4, found.get(0).charges().size());
 
         // Signature changes when a row is recategorised / marked as a transfer in place.
         int before = RecurringController.ledgerSignature(ledger);

@@ -114,7 +114,7 @@ class ImportAuditRegressionTest {
         assertNull(TransactionClassifier.builtInCategory("Sparks Electrical"));
         assertEquals(TransactionClassifier.PAYMENTS, TransactionClassifier.builtInCategory("FNB App Payment To Mr Dlamini"));
         assertEquals("Eating Out", TransactionClassifier.builtInCategory("POS Purchase Mr D Food"));
-        assertEquals("Groceries", TransactionClassifier.builtInCategory("POS Purchase Spar2Ussriversdal"),
+        assertEquals("Groceries", TransactionClassifier.builtInCategory("POS Purchase Spar2Usssomerville"),
             "digits glued to a name still match");
         assertEquals("Groceries", TransactionClassifier.builtInCategory(" CHECKERS HYPER"), "leading space is still lowercased");
     }

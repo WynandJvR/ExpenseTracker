@@ -9,7 +9,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Subscriptions and debit orders: price changes, new subscriptions and double charges. */
+/** Subscriptions and debit orders: price changes and double charges. */
 class SubscriptionDetectionTest {
 
     private static Expense imported(double amount, String category, LocalDate date, String desc) {
@@ -110,37 +110,6 @@ class SubscriptionDetectionTest {
     }
 
     @Test
-    void newMonthlySubscriptionIsSuggestedButNotHabits() {
-        List<Expense> list = new ArrayList<>();
-        addGroceries(list, YearMonth.of(2026, 6), 4);
-        list.add(imported(349, "Entertainment", LocalDate.of(2026, 8, 6), "SHOWMAX"));
-        Expense latest = imported(349, "Entertainment", LocalDate.of(2026, 9, 6), "SHOWMAX");
-        list.add(latest);
-        // Weekly coffee at the same price is a habit, not a subscription.
-        for (int d = 1; d <= 22; d += 7) list.add(imported(45, "Eating Out", LocalDate.of(2026, 9, d), "VIDA E CAFFE"));
-
-        List<Anomaly> subs = of(AnomalyDetector.detect(list, YearMonth.of(2026, 9), "R", new CurrencyManager()),
-            Anomaly.AnomalyType.NEW_SUBSCRIPTION);
-        assertEquals(1, subs.size(), subs.toString());
-        assertSame(latest, subs.get(0).getExpense());
-        assertTrue(subs.get(0).getMessage().contains("monthly"));
-    }
-
-    @Test
-    void newSubscriptionIsNotSuggestedWhenAlreadyRecurring() {
-        RecurringExpense showmax = new RecurringExpense(349, "Entertainment", LocalDate.of(2026, 8, 6),
-            "Showmax", RecurrenceType.MONTHLY, null);
-        LocalDate d = LocalDate.of(2026, 10, 6); // an upcoming occurrence, not covered by an import
-        List<Expense> list = new ArrayList<>(List.of(
-            imported(349, "Entertainment", LocalDate.of(2026, 8, 6), "SHOWMAX"),
-            imported(349, "Entertainment", LocalDate.of(2026, 9, 6), "SHOWMAX"),
-            new Expense(349, "Entertainment", d, "Showmax", showmax.getId() + "|" + d, showmax)));
-        List<Anomaly> subs = of(AnomalyDetector.detect(list, YearMonth.of(2026, 9), "R", new CurrencyManager()),
-            Anomaly.AnomalyType.NEW_SUBSCRIPTION);
-        assertTrue(subs.isEmpty(), subs.toString());
-    }
-
-    @Test
     void sameAmountTwiceInAFewDaysIsAPossibleDoubleCharge() {
         List<Expense> list = new ArrayList<>();
         list.add(imported(899, "Shopping", LocalDate.of(2026, 9, 14), "TAKEALOT 5521"));
@@ -154,31 +123,6 @@ class SubscriptionDetectionTest {
             Anomaly.AnomalyType.DUPLICATE_CHARGE);
         assertEquals(1, dup.size(), dup.toString());
         assertSame(second, dup.get(0).getExpense());
-    }
-
-    @Test
-    void patternDetectorKeepsARepricedSubscriptionAtItsNewPrice() {
-        List<Expense> list = new ArrayList<>();
-        for (int m = 3; m <= 7; m++) list.add(new Expense(2000, "Subscriptions", LocalDate.of(2026, m, 12), "CLAUDE.AI SUBSCRIPTION"));
-        for (int m = 8; m <= 9; m++) list.add(new Expense(4000, "Subscriptions", LocalDate.of(2026, m, 12), "CLAUDE.AI SUBSCRIPTION"));
-
-        List<RecurringPatternDetector.DetectedPattern> patterns =
-            new RecurringPatternDetector().detectPatterns(list, List.of());
-        assertEquals(1, patterns.size());
-        RecurringPatternDetector.DetectedPattern p = patterns.get(0);
-        assertEquals(RecurrenceType.MONTHLY, p.getFrequency());
-        assertEquals(4000, p.getAverageAmount(), 0.001);
-        assertEquals(2000, p.getPreviousAmount(), 0.001);
-        assertEquals(7, p.getOccurrences());
-    }
-
-    @Test
-    void patternDetectorDoesNotResuggestARecurringBillAfterAPriceChange() {
-        RecurringExpense existing = new RecurringExpense(2000, "Subscriptions", LocalDate.of(2026, 1, 12),
-            "Claude.ai subscription", RecurrenceType.MONTHLY, null);
-        List<Expense> list = new ArrayList<>();
-        for (int m = 7; m <= 9; m++) list.add(new Expense(4000, "Subscriptions", LocalDate.of(2026, m, 12), "CLAUDE.AI SUBSCRIPTION"));
-        assertTrue(new RecurringPatternDetector().detectPatterns(list, List.of(existing)).isEmpty());
     }
 
     @Test
@@ -233,25 +177,14 @@ class SubscriptionDetectionTest {
     }
 
     @Test
-    void oneOddChargeDoesNotHideOrRepriceASubscription() {
-        List<Expense> list = new ArrayList<>();
-        for (int m = 3; m <= 7; m++) list.add(new Expense(199, "Subscriptions", LocalDate.of(2026, m, 3), "NETFLIX.COM"));
-        list.add(new Expense(50, "Subscriptions", LocalDate.of(2026, 7, 13), "NETFLIX.COM"));
-        List<RecurringPatternDetector.DetectedPattern> patterns = new RecurringPatternDetector().detectPatterns(list, List.of());
-        assertEquals(1, patterns.size());
-        assertEquals(199, patterns.get(0).getAverageAmount(), 0.001);
-        assertEquals(0, patterns.get(0).getPreviousAmount(), 0.001);
-    }
-
-    @Test
     void merchantMatchingIsWholeWordAndNotAcrossPeople() {
-        assertFalse(RecurringPatternDetector.sameMerchant("FEE", "COFFEE BEAN"));
-        // Seen in real data: "ms" (Microsoft) matched inside "MAMS".
-        assertFalse(RecurringPatternDetector.sameMerchant("POS Purchase Dlocal *Microsoft M", "POS Purchase Mams Megastop Conve"));
-        assertTrue(RecurringPatternDetector.sameMerchant("MS AZURE", "Dlocal *Microsoft"));
-        assertFalse(RecurringPatternDetector.sameMerchant("FNB APP PAYMENT TO JOHN", "FNB APP PAYMENT TO MOM"));
-        assertTrue(RecurringPatternDetector.sameMerchant("NETFLIX.COM", "NETFLIX"));
-        assertTrue(RecurringPatternDetector.sameMerchant("CLAUDE.AI SUBSCRIPTION", "ANTHROPIC* CLAUDE"));
+        assertFalse(MerchantNames.sameMerchant("FEE", "COFFEE BEAN"));
+        // "ms" (Microsoft) must not match inside "TOMS".
+        assertFalse(MerchantNames.sameMerchant("POS Purchase Dlocal *Microsoft M", "POS Purchase Toms Megastore Conve"));
+        assertTrue(MerchantNames.sameMerchant("MS AZURE", "Dlocal *Microsoft"));
+        assertFalse(MerchantNames.sameMerchant("FNB APP PAYMENT TO JOHN", "FNB APP PAYMENT TO MOM"));
+        assertTrue(MerchantNames.sameMerchant("NETFLIX.COM", "NETFLIX"));
+        assertTrue(MerchantNames.sameMerchant("CLAUDE.AI SUBSCRIPTION", "ANTHROPIC* CLAUDE"));
     }
 
     @Test

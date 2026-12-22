@@ -109,8 +109,9 @@ public class Expense {
         this.receiptPath = receiptPath;
     }
 
+    /** A copy: changing it doesn't change the transaction. */
     public Set<String> getTags() {
-        return tags;
+        return new LinkedHashSet<>(tags);
     }
 
     public void setTags(Set<String> tags) {
