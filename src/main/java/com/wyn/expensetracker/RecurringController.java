@@ -3,6 +3,9 @@ package com.wyn.expensetracker;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.time.LocalDate;
@@ -18,11 +21,14 @@ public class RecurringController {
     @FXML private TableColumn<RecurringExpense, RecurrenceType> recurringFrequencyColumn;
     @FXML private TableColumn<RecurringExpense, LocalDate> recurringStartColumn;
     @FXML private TableColumn<RecurringExpense, LocalDate> recurringEndColumn;
-    @FXML private Label recurringSummaryLabel;
+    @FXML private TableColumn<RecurringExpense, RecurringExpense> recurringMonthlyColumn;
+    @FXML private VBox totalBox;
     @FXML private Label recurringErrorLabel;
     @FXML private VBox suggestionBox;
     @FXML private Button editRecurringButton;
     @FXML private Button deleteRecurringButton;
+
+    private static final double ROW = 37, HEADER = 43;
 
     private SharedState state;
     private boolean initialized = false;
@@ -70,6 +76,16 @@ public class RecurringController {
                 setText(empty || item == null ? null : item.label());
             }
         });
+        recurringMonthlyColumn.setCellValueFactory(c -> new javafx.beans.property.ReadOnlyObjectWrapper<>(c.getValue()));
+        recurringMonthlyColumn.setComparator(java.util.Comparator.comparingDouble(this::monthly));
+        recurringMonthlyColumn.setCellFactory(col -> new TableCell<>() {
+            @Override
+            protected void updateItem(RecurringExpense r, boolean empty) {
+                super.updateItem(r, empty);
+                setText(empty || r == null ? null : hasEnded(r) ? "Ended" : r.isExcluded() ? "Not counted" : (moneyIn(r) ? "+" : "") + fmt(monthly(r)));
+            }
+        });
+        recurringTable.setFixedCellSize(ROW);
         recurringStartColumn.setCellFactory(col -> dateCell(""));
         recurringEndColumn.setCellFactory(col -> dateCell("Never"));
     }
@@ -86,14 +102,40 @@ public class RecurringController {
 
     public void refresh() {
         recurringTable.refresh();
-        double bills = 0;
-        for (RecurringExpense r : state.getRecurringList()) {
-            boolean ended = r.getEndDate() != null && r.getEndDate().isBefore(LocalDate.now());
-            if (TransactionType.of(r) == TransactionType.SPENDING && !ended) bills += state.toBase(r) * perMonth(r.getFrequency());
-        }
-        recurringSummaryLabel.setText(bills > 0 ? "About " + fmt(bills) + " a month in bills" : "");
+        updateTotal();
         updateSuggestion();
     }
+
+    /** What a month costs, under the amounts. Bills that aren't monthly get a column with their share of a month, which is what adds up. */
+    private void updateTotal() {
+        List<RecurringExpense> all = state.getRecurringList();
+        // Only as tall as its rows, so the total follows the last one.
+        recurringTable.setMaxHeight(all.isEmpty() ? Double.MAX_VALUE : HEADER + ROW * all.size());
+        recurringMonthlyColumn.setVisible(all.stream().anyMatch(r -> r.getFrequency() != RecurrenceType.MONTHLY || hasEnded(r) || r.isExcluded()
+            || state.toBase(r) != r.getAmount()));
+        double in = all.stream().filter(RecurringController::moneyIn).mapToDouble(this::monthly).sum();
+        double out = all.stream().filter(r -> !moneyIn(r)).mapToDouble(this::monthly).sum();
+        totalBox.getChildren().clear();
+        Ui.show(totalBox, in > 0 || out > 0);
+        if (in > 0) totalBox.getChildren().add(totalRow("Money in a month", "+" + fmt(in), out <= 0));
+        if (out > 0) totalBox.getChildren().add(totalRow(in > 0 ? "Bills a month" : "Total a month", fmt(out), in <= 0));
+        if (in > 0 && out > 0) totalBox.getChildren().add(totalRow("Left over", (in < out ? "-" : "") + fmt(Math.abs(in - out)), true));
+    }
+
+    private static HBox totalRow(String what, String amount, boolean result) {
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox row = new HBox(Ui.label(what, "ledger-label"), gap, Ui.label(amount, "ledger-amount"));
+        row.getStyleClass().add(result ? "ledger-result" : "ledger-row");
+        return row;
+    }
+
+    private static boolean hasEnded(RecurringExpense r) { return r.getEndDate() != null && r.getEndDate().isBefore(LocalDate.now()); }
+
+    private static boolean moneyIn(RecurringExpense r) { return r.isIncome() || r.isRefund(); }
+
+    /** Its share of an average month in the base currency; nothing when it ended or isn't counted. */
+    private double monthly(RecurringExpense r) { return hasEnded(r) || r.isExcluded() ? 0 : state.toBase(r) * perMonth(r.getFrequency()); }
 
     /** How often a frequency comes round in an average month. */
     static double perMonth(RecurrenceType frequency) {

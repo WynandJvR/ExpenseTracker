@@ -23,29 +23,33 @@
     <!-- Repeating payments found in the statements but not tracked yet -->
     <VBox fx:id="suggestionBox" visible="false" managed="false"/>
 
-    <TableView fx:id="recurringTable" styleClass="table-view" VBox.vgrow="ALWAYS" minHeight="200">
-        <columns>
-            <TableColumn fx:id="recurringNameColumn" text="Description" prefWidth="220"/>
-            <TableColumn text="Category" prefWidth="130">
-                <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
-            </TableColumn>
-            <TableColumn fx:id="recurringFrequencyColumn" text="Repeats" minWidth="78" prefWidth="110">
-                <cellValueFactory><PropertyValueFactory property="frequency"/></cellValueFactory>
-            </TableColumn>
-            <TableColumn fx:id="recurringStartColumn" text="Starts" minWidth="104" prefWidth="110">
-                <cellValueFactory><PropertyValueFactory property="date"/></cellValueFactory>
-            </TableColumn>
-            <TableColumn fx:id="recurringEndColumn" text="Ends" prefWidth="110">
-                <cellValueFactory><PropertyValueFactory property="endDate"/></cellValueFactory>
-            </TableColumn>
-            <TableColumn fx:id="recurringAmountColumn" text="Amount" minWidth="104" prefWidth="120" styleClass="amount-column">
-                <cellValueFactory><PropertyValueFactory property="amount"/></cellValueFactory>
-            </TableColumn>
-        </columns>
-    </TableView>
+    <!-- Like a ledger: the total stands right under the last amount -->
+    <VBox VBox.vgrow="ALWAYS">
+        <TableView fx:id="recurringTable" styleClass="table-view" VBox.vgrow="ALWAYS" minHeight="120">
+            <columns>
+                <TableColumn fx:id="recurringNameColumn" text="Description" prefWidth="220"/>
+                <TableColumn text="Category" prefWidth="130">
+                    <cellValueFactory><PropertyValueFactory property="category"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn fx:id="recurringFrequencyColumn" text="Repeats" minWidth="78" prefWidth="110">
+                    <cellValueFactory><PropertyValueFactory property="frequency"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn fx:id="recurringStartColumn" text="Starts" minWidth="104" prefWidth="110">
+                    <cellValueFactory><PropertyValueFactory property="date"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn fx:id="recurringEndColumn" text="Ends" prefWidth="110">
+                    <cellValueFactory><PropertyValueFactory property="endDate"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn fx:id="recurringAmountColumn" text="Amount" minWidth="104" prefWidth="120" styleClass="amount-column">
+                    <cellValueFactory><PropertyValueFactory property="amount"/></cellValueFactory>
+                </TableColumn>
+                <TableColumn fx:id="recurringMonthlyColumn" text="A month" minWidth="104" prefWidth="120" styleClass="amount-column"/>
+            </columns>
+        </TableView>
+        <VBox fx:id="totalBox" styleClass="ledger-total"/>
+    </VBox>
 
     <HBox spacing="8" alignment="CENTER_LEFT">
-        <Label fx:id="recurringSummaryLabel" styleClass="muted-text"/>
         <Region HBox.hgrow="ALWAYS"/>
         <Button fx:id="editRecurringButton" text="Edit" styleClass="secondary-button" onAction="#handleEditRecurring"/>
         <Button fx:id="deleteRecurringButton" text="Delete" styleClass="ghost-danger-button" onAction="#handleDeleteRecurring"/>

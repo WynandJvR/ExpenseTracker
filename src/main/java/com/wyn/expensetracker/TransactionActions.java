@@ -256,32 +256,47 @@ final class TransactionActions {
             Expense updated = copy(old, old.getAmount(), category, old.getDate(), description);
             categories.add(category);
             steps.add(new EditExpenseCommand(state.getManager(), old, updated));
-            steps.add(new AttachCommand(updated, m));
+            steps.add(new AttachCommand(old, updated, m));
             String key = PayeeNames.key(description);
             if (isCutOff(key, m.shop()) && state.getPayeeNames().nameFor(description) == null && named.add(key)) steps.add(nameCommand(key, m.shop(), ""));
         }
         return steps.isEmpty() ? Result.unchanged() : run(steps, categories);
     }
 
-    /** Whether the bank's name for a shop is just the start of its real one ("blue door c" for "Blue Door Coffee"). */
-    private static boolean isCutOff(String key, String shop) {
-        String bank = key.replaceAll("[^\\p{L}\\p{N}]+", ""), full = shop.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
-        return bank.length() >= 4 && full.length() > bank.length() && full.startsWith(bank);
+    /**
+     * Whether the bank's name for a shop stops in the middle of a word of its real one ("blue door c" for
+     * "Blue Door Coffee"). "Uber" isn't cut off from "Uber Eats": those are two different things.
+     */
+    static boolean isCutOff(String key, String shop) {
+        String bank = key.replaceAll("[^\\p{L}\\p{N}]+", ""), full = shop.toLowerCase(Locale.ROOT);
+        if (bank.length() < 4) return false;
+        int at = 0;
+        for (int i = 0; i < full.length(); i++) {
+            if (!Character.isLetterOrDigit(full.charAt(i))) continue;
+            if (at == bank.length()) return Character.isLetterOrDigit(full.charAt(i - 1));
+            if (full.charAt(i) != bank.charAt(at++)) return false;
+        }
+        return false;
     }
 
     /** Keeps the receipt's file next to the data for as long as it's attached. */
     private final class AttachCommand implements Command {
-        private final Expense payment;
+        private final Expense before, payment;
         private final ReceiptMatcher.Match match;
         private final String fileName;
 
-        AttachCommand(Expense payment, ReceiptMatcher.Match match) {
+        AttachCommand(Expense before, Expense payment, ReceiptMatcher.Match match) {
+            this.before = before;
             this.payment = payment;
             this.match = match;
             this.fileName = "email_" + match.emailed() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8) + match.extension();
         }
 
         @Override public void execute() {
+            if (hasOwnReceipt(before)) { // the user added one themselves between Undo and Redo
+                payment.setReceiptPath(before.getReceiptPath());
+                return;
+            }
             try {
                 java.nio.file.Files.write(file(), match.file());
             } catch (IOException e) {

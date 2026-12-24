@@ -36,7 +36,7 @@ public final class TransactionClassifier {
 
     private static final List<String> REFUND_PATTERNS = List.of(
         "refund", "reversal", "reversed", "credit voucher", "chargeback", "cashback",
-        "dispute", "fee rebate", "rev-electricity", "rev-airtime"
+        "dispute", "fee rebate", "rev-electricity", "rev-airtime", "rev-prepaid"
     );
 
     /** Built-in merchant keywords → category, checked longest keyword first. */
@@ -87,10 +87,10 @@ public final class TransactionClassifier {
             "bp ", "puma energy");
         rule("Transport", "uber", "bolt", "gautrain", "e-toll", "sanral", "parking", "taxify", "didi", "car wash", "carwash", "rtmc");
         rule("Travel", "flysafair", "safair", "airlink", "lift airline", "kulula", "british airways",
-            "airbnb", "booking.com", "hotel", "lodge", "guest house", "guesthouse", "emirates", "qatar air");
+            "airbnb", "rent a car", "car hire", "booking.com", "hotel", "lodge", "guest house", "guesthouse", "emirates", "qatar air");
         rule("Utilities", "prepaid electricity", "electricity prepaid", "electricity", "elektris", "municipal", "munic ",
             "water & lights", "eskom", "city of ", "rates and taxes");
-        rule("Phone & Internet", "airtime", "data bundle", "fnb app prepaid", "connect topup", "hybrid subscription fee",
+        rule("Phone & Internet", "airtime", "data bundle", "1sa data", "connect topup", "hybrid subscription fee",
             "vodacom", "vodashop", "mtn ", "telkom", "cell c", "rain ", "afrihost", "webafrica", "vumatel",
             "openserve", "wifi", "internet", "fibre", "coolideas", "mweb");
         rule("Subscriptions", "netflix", "spotify", "showmax", "dstv", "multichoice", "youtube",
@@ -228,9 +228,28 @@ public final class TransactionClassifier {
         }
         for (Map.Entry<String, String> e : BUILT_IN_SORTED) {
             if (CHANNEL_CATEGORIES.contains(e.getValue())) continue;
-            if (indexOfWord(text, e.getKey(), RUN_ON_KEYWORDS.contains(e.getKey())) >= 0) return e.getValue();
+            if (indexOfWord(text, e.getKey(), RUN_ON_KEYWORDS.contains(e.getKey())) < 0) continue;
+            // Supermarkets have liquor shops under their own name.
+            return e.getValue().equals("Groceries") && ALCOHOL.stream().anyMatch(k -> indexOfWord(text(description), k, k.equals("liquor")) >= 0) ? "Alcohol" : e.getValue();
         }
         return fallback;
+    }
+
+    private static final List<String> ALCOHOL = List.of("liquor", "liquors", "bottle store", "tops at", "tops ");
+
+    private static String text(String description) { return " " + squash(description) + " "; }
+
+    /** Whether a transaction that exists already may be moved to {@code category}: income isn't spending, and spending isn't income. */
+    static boolean fits(Expense e, String category) {
+        if (e.isIncome()) return !SPENDING_CATEGORIES.contains(category);
+        return !INCOME.equals(category);
+    }
+
+    /** What a refund was for: the category of the one purchase of exactly that amount in the two months before it, or null. */
+    static String refundedCategory(double amount, java.time.LocalDate date, java.util.stream.Stream<Expense> ledger) {
+        List<String> bought = ledger.filter(e -> !e.isIncome() && !e.isRefund() && !e.isExcluded() && e.getRecurringId() == null
+            && Math.abs(e.getAmount() - amount) < 0.005 && !e.getDate().isAfter(date) && e.getDate().isAfter(date.minusDays(62))).map(Expense::getCategory).toList();
+        return bought.size() == 1 && !UNCATEGORIZED.equals(bought.get(0)) && !CHANNEL_CATEGORIES.contains(bought.get(0)) ? bought.get(0) : null;
     }
 
     public static boolean isTransferDescription(String description) {

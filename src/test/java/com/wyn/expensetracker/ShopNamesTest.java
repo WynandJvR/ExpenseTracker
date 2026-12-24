@@ -36,6 +36,15 @@ class ShopNamesTest {
     private static void different(String a, String b) { assertNotEquals(PayeeNames.key(a), PayeeNames.key(b)); }
 
     @Test
+    void bankTextIsShownAsAName() {
+        Map<String, String> names = Map.of("Magtape Debit Gymco 0412345678 Ab123456", "Gymco", "POS Purchase Yoco *Blue Door", "Blue Door",
+            "FNB App Payment To Thandi", "Thandi", "FNB App Transfer To Misc", "Transfer To Misc", "Magtape Debit 0012345678", "Magtape Debit 0012345678",
+            "Card purchase", "Card purchase", "POS Purchase Route 66 Diner 8", "Route 66 Diner 8", "POS Purchase 10.00 Pixelcloud", "Pixelcloud");
+        names.forEach((bank, name) -> assertEquals(name, MerchantNames.readable(bank)));
+        assertNull(CategorizationRules.keywordFor("Magtape Debit 0012345678"), "a rule from this would match every debit order");
+    }
+
+    @Test
     void theSameShopHoweverTheBankWritesIt() {
         same("POS Purchase Blue Door", "Fuel Purchase Blue Door");
         same("Magtape Credit Gran", "Rtc Credit Gran 44Xy120090");
@@ -99,7 +108,7 @@ class ShopNamesTest {
         assertEquals("Piet's, \"café\"", state.title(rows.get(0)));
         assertFalse(actions.rename(rows.get(0), "Piet's, \"café\"").changed());
         assertTrue(actions.rename(rows.get(0), "  ").ok());
-        assertEquals("POS Purchase Blue Door", state.shownName(rows.get(0)));
+        assertEquals("Blue Door", state.shownName(rows.get(0)));
         manager.undo();
         assertEquals("Piet's, \"café\"", state.shownName(rows.get(0)));
         state.loadProfileData();

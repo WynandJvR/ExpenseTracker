@@ -120,10 +120,16 @@ public class SharedState {
     public Set<String> getDismissedAnomalyKeys() { return dismissedAnomalyKeys; }
     PayeeNames getPayeeNames() { return payeeNames; }
 
-    /** Who a transaction was with: the user's name for them, else the bank's description ("" if there is none). */
+    /** Who a transaction was with: the user's name for them, else {@link #usualName} ("" if there is none). */
     String shownName(Expense e) {
         String name = payeeNames.nameFor(e.getDescription());
-        return name != null ? name : e.getDescription() == null ? "" : e.getDescription();
+        return name != null ? name : usualName(e);
+    }
+
+    /** The bank's description made readable, or just what the user typed. */
+    static String usualName(Expense e) {
+        String text = e.getDescription() == null ? "" : e.getDescription();
+        return e.getImportId() != null || MerchantNames.isBankText(text) ? MerchantNames.readable(text) : text;
     }
 
     /** As {@link #shownName}, or the category when there's no description at all. */
@@ -133,8 +139,7 @@ public class SharedState {
     }
 
     String title(Subscription s) {
-        String name = payeeNames.nameFor(s.latest().getDescription());
-        return name != null ? name : s.name();
+        return title(s.latest());
     }
     public FilteredList<Expense> getFilteredData() { return filteredData; }
 
@@ -412,7 +417,7 @@ public class SharedState {
      * Pure one-to-one matching of generated recurring occurrences (spend AND income) to
      * imported transactions of the same kind. A candidate pair needs: the import is not
      * excluded/refund and has the same income flag as the occurrence; the import's
-     * description names the bill ({@link #pays}); the dates are within
+     * description names the bill ({@link Payments}); the dates are within
      * {@link #COVERAGE_WINDOW_DAYS} days (across month boundaries); and the base-currency
      * amounts are within 20%. Pairs are chosen by an optimal one-to-one matching: the
      * maximum number of pairs, and among those the smallest total date distance (then
@@ -448,6 +453,7 @@ public class SharedState {
         occurrences.sort(Comparator.comparing(Expense::getDate)
             .thenComparing(Expense::getRecurringId));
         imports.sort(Comparator.comparing(Expense::getDate));
+        Payments payments = new Payments(imports);
         int nOcc = occurrences.size();
         int nImp = imports.size();
         // Imports sorted by date: each occurrence only scans the imports within the window.
@@ -465,7 +471,7 @@ public class SharedState {
         for (int i = 0; i < parent.length; i++) parent[i] = i;
         for (int o = 0; o < nOcc; o++) {
             Expense occ = occurrences.get(o);
-            String bill = occ.getSourceRecurringExpense().getDescription();
+            RecurringExpense bill = occ.getSourceRecurringExpense();
             double occAmt = baseAmount(occ, cm);
             long day = occ.getDate().toEpochDay();
             int lo = lowerBound(impDay, day - COVERAGE_WINDOW_DAYS);
@@ -475,7 +481,7 @@ public class SharedState {
             for (int i = lo; i < nImp && impDay[i] <= day + COVERAGE_WINDOW_DAYS; i++) {
                 Expense imp = imports.get(i);
                 if (imp.isIncome() != occ.isIncome()) continue;
-                if (!pays(imp.getDescription(), bill)) continue;
+                if (!payments.pays(imp.getDescription(), bill)) continue;
                 double diff = Math.abs(impAmt[i] - occAmt);
                 double tol = Math.abs(occAmt) * 0.20;
                 if (diff > tol) continue;
@@ -511,7 +517,7 @@ public class SharedState {
             if (!covered.contains(occ.getRecurringId())) continue;
             for (Expense imp : covering) {
                 if (imp.getDate() != null && Math.abs(imp.getDate().toEpochDay() - occ.getDate().toEpochDay()) <= COVERAGE_WINDOW_DAYS
-                        && pays(imp.getDescription(), occ.getSourceRecurringExpense().getDescription())) {
+                        && payments.pays(imp.getDescription(), occ.getSourceRecurringExpense())) {
                     paidAs.computeIfAbsent(occ.getSourceRecurringExpense(), k -> new ArrayList<>())
                         .add(imp.getDescription());
                 }
@@ -520,7 +526,7 @@ public class SharedState {
         Map<Expense, Expense> repriced = new IdentityHashMap<>();
         for (Expense occ : occurrences) {
             if (covered.contains(occ.getRecurringId())) continue;
-            String bill = occ.getSourceRecurringExpense().getDescription();
+            RecurringExpense bill = occ.getSourceRecurringExpense();
             double occAmt = Math.abs(baseAmount(occ, cm));
             if (occAmt <= 0) continue;
             long day = occ.getDate().toEpochDay();
@@ -529,7 +535,7 @@ public class SharedState {
                  i < nImp && impDay[i] <= day + REPRICE_WINDOW_DAYS; i++) {
                 Expense imp = imports.get(i);
                 if (covering.contains(imp) || imp.isIncome() != occ.isIncome()) continue;
-                if (!pays(imp.getDescription(), bill)) continue;
+                if (!payments.pays(imp.getDescription(), bill)) continue;
                 candidates++;
                 double ratio = Math.abs(impAmt[i]) / occAmt;
                 if (ratio >= 0.5 && ratio <= 3) found = i;
@@ -548,14 +554,34 @@ public class SharedState {
     }
 
     /**
-     * Whether the bank's text names this bill: it contains the bill's own text, or differs only in the
-     * reference ("RENT AB0506" one month, "RENT" the next).
+     * Tells which bank texts are payments of which bill. A text names the bill when it contains the
+     * bill's own text. One that differs only in the reference ("RENT AB1234" one month, "RENT" the
+     * next) does too, unless both were charged around the same time: then they are two payees.
      */
-    private static boolean pays(String bankText, String bill) {
-        if (bankText.toLowerCase().contains(bill.toLowerCase().trim())) return true;
-        String name = MerchantNames.normalizeDescription(bill);
-        return !name.isEmpty() && name.equals(MerchantNames.normalizeDescription(bankText))
-            && MerchantNames.isDebitOrder(bill) == MerchantNames.isDebitOrder(bankText);
+    private static final class Payments {
+        private final Map<String, List<Long>> daysOf = new HashMap<>();
+        private final Map<List<String>, Boolean> known = new HashMap<>();
+
+        Payments(List<Expense> imports) {
+            for (Expense e : imports) daysOf.computeIfAbsent(e.getDescription(), k -> new ArrayList<>()).add(e.getDate().toEpochDay());
+        }
+
+        boolean pays(String bankText, RecurringExpense bill) {
+            return known.computeIfAbsent(List.of(bankText, bill.getDescription(), bill.getFrequency().name()), k -> names(bankText, bill.getDescription())
+                || MerchantNames.differOnlyInReference(bankText, bill.getDescription()) && !chargedSideBySide(bankText, bill));
+        }
+
+        private static boolean names(String bankText, String bill) {
+            String wanted = bill.toLowerCase().trim(), last = wanted.substring(wanted.lastIndexOf(' ') + 1);
+            // Whole words, so "Rent" isn't paid by "Brent"; banks do run longer names into the next word.
+            return TransactionClassifier.indexOfWord(bankText.toLowerCase(), wanted, last.length() >= 6) >= 0;
+        }
+
+        private boolean chargedSideBySide(String bankText, RecurringExpense bill) {
+            long half = switch (bill.getFrequency()) { case DAILY -> 0; case WEEKLY -> 3; case BIWEEKLY -> 6; default -> 14; };
+            return daysOf.entrySet().stream().filter(t -> !t.getKey().equals(bankText) && names(t.getKey(), bill.getDescription()))
+                .anyMatch(t -> t.getValue().stream().anyMatch(a -> daysOf.get(bankText).stream().anyMatch(b -> Math.abs(a - b) <= half)));
+        }
     }
 
     /** First index whose value is >= key (values sorted ascending). */

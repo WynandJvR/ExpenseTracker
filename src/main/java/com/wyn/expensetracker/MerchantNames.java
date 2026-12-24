@@ -82,7 +82,7 @@ final class MerchantNames {
         return len;
     }
 
-    private static final String DEBIT_ORDER = "magtape( debit)?|naedo|aeedo|eft debit|direct debit|((external|internal) )?debit order"
+    private static final String DEBIT_ORDER = "magtape( debit)?+|naedo|aeedo|eft debit|direct debit|((external|internal) )?debit order"
         + "|stop order|debicheck|service agreement|scheduled payment(?! to\\b)";
 
     /** How the bank says it was paid. Left in, "MAGTAPE DEBIT GYM" and "MAGTAPE DEBIT NETFLIX" look alike. */
@@ -114,6 +114,62 @@ final class MerchantNames {
             rest = BANK_PREFIX.matcher(rest).replaceFirst("");
         }
         return rest;
+    }
+
+    /** More of the bank's own words, which say how money moved rather than who it went to. */
+    private static final java.util.regex.Pattern CHANNEL = java.util.regex.Pattern.compile(
+        "^(fnb app (rtc )?(payment|pmt) (to|from)|payshap (credit|account off-us)|fnb ob pmt|internet pmt to|payment to|fnb app(?= transfer (to|from)\\b))\\s+(?=.*\\p{L}{2})",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern CARD_NUMBER = java.util.regex.Pattern.compile("\\s*\\d{4,6}\\*+\\d{4}.*$");
+    /** Anything after a star or an address with a digit in it: "GAMES.EU*7K2P". */
+    private static final java.util.regex.Pattern STUCK_CODE = java.util.regex.Pattern.compile("(?<=\\S{3})\\*(?=\\S*\\d)\\S{3,}$");
+    private static final java.util.regex.Pattern REFERENCE = java.util.regex.Pattern.compile(
+        "#?[\\d,]{4,}|[a-z]{1,4}-?\\d{3,}|\\d{1,2}/\\d{1,2}(/\\d{2,4})?|(?=.{5,}).*([a-z]\\d+[a-z]|\\d[a-z]+\\d).*", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.Map<String, String> READABLE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Who it was, without the bank's own words, card numbers and references: "MAGTAPE DEBIT GYMCO 0412345678 AB123456" is "GYMCO". */
+    static String readable(String description) {
+        if (description == null) return "";
+        if (READABLE.size() >= MAX_REMEMBERED) READABLE.clear();
+        return READABLE.computeIfAbsent(description, d -> {
+            String clean = CARD_NUMBER.matcher(d.trim()).replaceFirst("");
+            clean = withoutProcessor(CHANNEL.matcher(withoutBankPrefix(clean)).replaceFirst("")).replaceFirst("^\\d+\\.\\d{2}\\s+(?=\\p{L})", "");
+            clean = STUCK_CODE.matcher(clean).replaceFirst("");
+            for (int space; (space = clean.lastIndexOf(' ')) > 0 && REFERENCE.matcher(clean.substring(space + 1)).matches(); ) clean = clean.substring(0, space).trim();
+            return clean.replaceAll("[^\\p{L}]", "").length() >= 2 && !isOnlyBankWords(clean) ? clean : d.trim();
+        });
+    }
+
+    /** Whether the bank put its own words in front, so this isn't something the user typed. */
+    static boolean isBankText(String description) {
+        String d = description.trim();
+        return !withoutBankPrefix(d).equals(d) || CHANNEL.matcher(d).find();
+    }
+
+    /**
+     * Whether two descriptions name the same payee and differ only in the reference or the month
+     * ("RENT AB1234", "RENT"). False when there is no name, only an account number.
+     */
+    static boolean differOnlyInReference(String a, String b) {
+        String x = nameOnly(a);
+        return x.length() >= 3 && !isOnlyBankWords(x) && x.equals(nameOnly(b)) && isDebitOrder(a) == isDebitOrder(b);
+    }
+
+    private static String nameOnly(String description) {
+        String name = description;
+        for (String before = ""; !before.equals(name); ) {
+            before = name;
+            name = MONTH.matcher(readable(name).toLowerCase()).replaceFirst("").trim();
+        }
+        return name;
+    }
+
+    private static final java.util.Set<String> SMALL_WORDS = java.util.Set.of("to", "of", "pmt", "app", "fnb", "ob", "rtc", "magtape", "eft", "pos", "stop");
+
+    /** "MAGTAPE DEBIT 0012345678" says how it was paid and to which number, but not to whom. */
+    static boolean isOnlyBankWords(String description) {
+        for (String w : description.toLowerCase().split("[^\\p{L}]+")) if (!w.isEmpty() && !BANK_WORDS.contains(w) && !SMALL_WORDS.contains(w)) return false;
+        return true;
     }
 
     /**
@@ -153,6 +209,8 @@ final class MerchantNames {
     }
 
     private static String normalize(String description) {
+        // Without a name the number is all that tells one payee from another.
+        if (isOnlyBankWords(description)) return description.toLowerCase().replaceAll("\\s+", " ").trim();
         String normalized = withoutProcessor(withoutBankPrefix(description.toLowerCase().trim()));
         // Remove a reference stuck to letters ("INV1234", "OR100200")
         normalized = normalized.replaceAll("(?<=\\p{L}.{0,60})\\s+[a-z]{1,4}-?\\d{3,}$", "");

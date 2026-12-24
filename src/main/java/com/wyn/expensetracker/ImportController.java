@@ -347,7 +347,7 @@ public class ImportController {
                 setBusy(false);
             }
             // Receipts are matched to payments, so email dropped along with statements waits for them.
-            if (!mail.isEmpty()) findReceipts(mail);
+            if (!mail.isEmpty() && importErrorLabel.getText().isEmpty()) findReceipts(mail);
         });
         task.setOnFailed(e -> {
             busyLabel.textProperty().unbind();
@@ -370,16 +370,21 @@ public class ImportController {
         java.time.LocalDate since = waiting.stream().map(Expense::getDate).min(Comparator.naturalOrder()).orElseThrow().minusDays(7);
         ReceiptMatcher matcher = new ReceiptMatcher(state.getCurrencyManager());
         int[] emails = {0};
+        List<String> unreadable = new ArrayList<>();
         Task<List<ReceiptMatcher.Match>> task = new Task<>() {
             @Override
-            protected List<ReceiptMatcher.Match> call() throws IOException {
+            protected List<ReceiptMatcher.Match> call() {
                 List<ReceiptMatcher.Candidate> receipts = new ArrayList<>();
                 for (File f : mail) {
                     updateMessage("Looking for receipts in " + f.getName() + "…");
-                    emails[0] += MailReader.read(f, new MailReader.Wanted(since, ReceiptMatcher::isReceipt), email -> {
-                        ReceiptMatcher.Candidate c = matcher.candidate(email, ImportController::pdfWords);
-                        if (c != null) receipts.add(c);
-                    });
+                    try {
+                        emails[0] += MailReader.read(f, new MailReader.Wanted(since, ReceiptMatcher::isReceipt), email -> {
+                            ReceiptMatcher.Candidate c = matcher.candidate(email, ImportController::pdfWords);
+                            if (c != null && matcher.isUseful(c, waiting)) receipts.add(c);
+                        });
+                    } catch (IOException e) {
+                        unreadable.add("Couldn't read all of " + shortName(f) + ": " + e.getMessage());
+                    }
                 }
                 return matcher.match(waiting, receipts);
             }
@@ -397,9 +402,10 @@ public class ImportController {
             setBusy(false);
             if (state.getManager() != managerAtStart) return; // another profile was opened meanwhile
             List<ReceiptMatcher.Match> found = task.getValue();
-            if (emails[0] == 0) showMsg("There's no email in that file. Use the zip from Google Takeout, or an .mbox file.", true);
+            if (!unreadable.isEmpty()) showMsg(String.join("\n", unreadable), true);
+            else if (emails[0] == 0) showMsg("There's no email in that file. Use the zip from Google Takeout, or an .mbox file.", true);
             else if (found.isEmpty()) showMsg("Read " + String.format(Locale.ENGLISH, "%,d", emails[0]) + " emails, but found no receipts for payments that don't have one yet.", false);
-            else Platform.runLater(() -> ReceiptsDialog.form(state, found, this::attachReceipts).show(null));
+            if (!found.isEmpty()) Platform.runLater(() -> ReceiptsDialog.form(state, found, this::attachReceipts).show(null));
         });
         Thread thread = new Thread(task, "find-receipts");
         thread.setDaemon(true);
@@ -407,8 +413,12 @@ public class ImportController {
     }
 
     private String attachReceipts(List<ReceiptMatcher.Match> chosen) {
+        int waiting = ReceiptMatcher.waiting(state.getManager().getExpenses()).size();
         TransactionActions.Result r = new TransactionActions(state).attachReceipts(chosen);
-        if (r.ok()) state.confirmWithUndo("Attached " + chosen.size() + " receipt" + (chosen.size() == 1 ? "" : "s"));
+        // Payments changed while the email was being read are left alone.
+        int attached = waiting - ReceiptMatcher.waiting(state.getManager().getExpenses()).size();
+        if (r.ok() && !r.changed()) return "These payments have changed since the email was read. Import it again.";
+        if (r.ok()) state.confirmWithUndo("Attached " + attached + " receipt" + (attached == 1 ? "" : "s"));
         return r.error();
     }
 
@@ -446,6 +456,13 @@ public class ImportController {
             boolean[] rollingBack = {false};
             // Rules and the shop list may know more by now than when older statements came in.
             Map<Expense, String> older = categoriesForUncategorized(state);
+            older.values().retainAll(new HashSet<>(state.getCategories())); // one the user deleted stays gone
+            for (Expense e : all) {
+                if (!e.isRefund() || !Set.of(TransactionClassifier.UNCATEGORIZED, TransactionClassifier.PAYMENTS).contains(e.getCategory())) continue;
+                String bought = TransactionClassifier.refundedCategory(e.getAmount(), e.getDate(),
+                    java.util.stream.Stream.concat(all.stream(), state.getManager().getExpenses().stream()));
+                if (bought != null) e.setCategory(bought);
+            }
             olderSorted = older.size();
             java.util.stream.Stream.concat(all.stream().map(Expense::getCategory), older.values().stream()).distinct()
                 .filter(c -> !state.getCategories().contains(c)).toList().forEach(state.getCategories()::add);
@@ -530,9 +547,11 @@ public class ImportController {
             resultBox.getChildren().add(totals);
         }
 
+        List<StatementImporter.Prepared> seen = prepared.stream().filter(p -> p.problem == null && p.skippedWholeFile && !p.dismissed).toList();
         for (StatementImporter.Prepared p : prepared) {
-            resultBox.getChildren().add(resultLine(p));
+            if (seen.size() < 2 || !seen.contains(p)) resultBox.getChildren().add(resultLine(p));
         }
+        if (seen.size() > 1) resultBox.getChildren().add(resultLine("–", "result-neutral", seen.size() + " other statements were already imported"));
         if (imported > 0 && olderSorted > 0) {
             Label sorted = new Label("Also found a category for " + olderSorted + " older transaction" + (olderSorted == 1 ? "" : "s") + " that didn't have one.");
             sorted.getStyleClass().add("muted-text");
@@ -565,16 +584,16 @@ public class ImportController {
         if (p.problem != null) {
             icon.setText("✕");
             icon.getStyleClass().add("result-bad");
-            text.setText(p.file.getName() + " — " + p.problem);
+            text.setText(shortName(p.file) + " — " + p.problem);
         } else if (p.skippedWholeFile) {
             icon.setText("–");
             icon.getStyleClass().add("result-neutral");
-            text.setText(p.file.getName() + (p.dismissed
+            text.setText(shortName(p.file) + (p.dismissed
                 ? " — you removed this import earlier (drop the file here to bring it back)"
                 : " — already imported"));
         } else {
             StatementParseResult s = p.statement;
-            StringBuilder sb = new StringBuilder(p.file.getName()).append(" — ")
+            StringBuilder sb = new StringBuilder(shortName(p.file)).append(" — ")
                 .append(p.newItems.size()).append(" transactions");
             if (s.getPeriodStart() != null && s.getPeriodEnd() != null) {
                 sb.append(", ").append(s.getPeriodStart().format(PERIOD_FMT)).append(" to ")
@@ -603,6 +622,20 @@ public class ImportController {
         HBox row = new HBox(10, icon, text);
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
+    }
+
+    private static HBox resultLine(String mark, String style, String what) {
+        Label icon = Ui.label(mark, "result-icon");
+        icon.getStyleClass().add(style);
+        HBox row = new HBox(10, icon, Ui.wrapped(what, "label"));
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
+    /** Banks give their files endless names; the start says which one it is. */
+    private static String shortName(File f) {
+        String name = f.getName();
+        return name.length() <= 48 ? name : name.substring(0, 30).trim() + "…" + name.substring(name.lastIndexOf('.') < 0 ? name.length() : Math.max(30, name.lastIndexOf('.')));
     }
 
     private void setBusy(boolean b) {
@@ -1056,7 +1089,7 @@ public class ImportController {
         for (Expense expense : state.getManager().getExpenses()) {
             if (expense.getRecurringId() != null || expense.isExcluded()) continue;
             if (!TransactionClassifier.UNCATEGORIZED.equals(expense.getCategory())) continue;
-            String category = rules.categorize(expense.getDescription());
+            String category = rules.categorize(expense.getDescription(), c -> TransactionClassifier.fits(expense, c));
             if (category == null && !expense.isIncome()) category = TransactionClassifier.builtInCategory(expense.getDescription());
             if (category != null && !category.equals(expense.getCategory())) found.put(expense, category);
         }

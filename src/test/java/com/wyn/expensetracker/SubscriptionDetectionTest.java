@@ -113,6 +113,29 @@ class SubscriptionDetectionTest {
         assertFalse(cov.coveringImports.contains(someoneElse));
     }
 
+    /** Whether a R5,000 bill on 1 September counts as paid by this. */
+    private static boolean paidBy(String bill, String bankText, Expense... others) {
+        LocalDate d = LocalDate.of(2026, 9, 1);
+        RecurringExpense r = new RecurringExpense(5000, "Bills", d, bill, RecurrenceType.MONTHLY, null);
+        List<Expense> all = new ArrayList<>(List.of(new Expense(5000, "Bills", d, bill, r.getId() + "|" + d, r), imported(4800, "Bills", d, bankText)));
+        all.addAll(List.of(others));
+        return !SharedState.computeRecurringCoverage(all, new CurrencyManager()).coveredRecurringIds.isEmpty();
+    }
+
+    @Test
+    void aBillIsOnlyPaidByItsOwnPayee() {
+        assertTrue(paidBy("Magtape Debit Propco 0012345678 Aug", "Magtape Debit Propco 0012399999 Sep"));
+        assertTrue(paidBy("POS Purchase Pixel Cloud K9Qpsx", "POS Purchase Pixel Cloud W2Rtzb"));
+        assertTrue(paidBy("Rent", "RENT SEP"));
+        assertFalse(paidBy("Rent", "FNB App Payment To Brent"));
+        assertFalse(paidBy("Payment To Jan", "FNB App Payment To Janine"));
+        assertFalse(paidBy("FNB App Payment To 62001234567", "FNB App Payment To 62009999999"));
+        assertFalse(paidBy("Magtape Debit 0012345678", "Magtape Debit 0099999999"));
+        assertFalse(paidBy("Magtape Debit Coverco Pol123456", "Magtape Debit Coverco Pol999999",
+            imported(5000, "Bills", LocalDate.of(2026, 8, 1), "Magtape Debit Coverco Pol123456"),
+            imported(4800, "Bills", LocalDate.of(2026, 8, 1), "Magtape Debit Coverco Pol999999")), "two policies that ran side by side");
+    }
+
     @Test
     void coverageStillPrefersTheCloseAmount() {
         // Two same-name imports near the occurrence: the one at the recurring price is the payment.

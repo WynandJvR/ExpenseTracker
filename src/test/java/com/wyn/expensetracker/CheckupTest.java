@@ -60,6 +60,14 @@ class CheckupTest {
     }
 
     @Test
+    void twoEqualDebitOrdersAfterABiggerOneAreNotAContract() {
+        charge(5000, LocalDate.of(2026, 9, 1), "MAGTAPE DEBIT LENDCO 0411111111");
+        charge(1200, LocalDate.of(2026, 11, 1), "MAGTAPE DEBIT LENDCO 0422222222");
+        charge(1200, LocalDate.of(2026, 12, 1), "MAGTAPE DEBIT LENDCO 0433333333");
+        assertTrue(find().isEmpty());
+    }
+
+    @Test
     void severalPriceRisesAreStillOneSubscription() {
         monthly(159, 5, 30, 20, "NETFLIX.COM");
         monthly(169, 5, 19, 9, "NETFLIX.COM");

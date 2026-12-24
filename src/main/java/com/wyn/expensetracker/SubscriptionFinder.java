@@ -104,15 +104,26 @@ final class SubscriptionFinder {
                 .collect(Collectors.partitioningBy(e -> MerchantNames.isDebitOrder(e.getDescription())));
             for (List<Expense> part : byDebitOrder.values()) {
                 Subscription contract = part.size() == merchant.size() ? null : series(part, until, cm, false);
-                // A new contract's first bill covers part of a month, on another day and for another amount.
-                if (contract == null && part.size() > 2 && MerchantNames.isDebitOrder(part.get(0).getDescription()))
-                    contract = series(part.subList(1, part.size()), until, cm, false);
-                if (contract != null) found.add(contract);
-                else found.addAll(byDescription(part, until, cm));
+                List<Subscription> several = contract != null ? List.of(contract) : byDescription(part, until, cm);
+                if (several.isEmpty()) contract = afterPartMonth(part, until, cm);
+                if (several.isEmpty() && contract != null) several = List.of(contract);
+                found.addAll(several);
             }
         }
         found.sort(Comparator.comparingDouble(Subscription::perYear).reversed());
         return found;
+    }
+
+    /**
+     * A new contract's first debit order is smaller, for part of a month, and on another day than the
+     * full ones. Those then have to be the same each month, or any two equal payments would count.
+     */
+    private static Subscription afterPartMonth(List<Expense> charges, Function<Expense, LocalDate> until, CurrencyManager cm) {
+        if (charges.size() < 3 || !MerchantNames.isDebitOrder(charges.get(0).getDescription())) return null;
+        Expense first = charges.get(0), second = charges.get(1);
+        if (toBase(first, cm) >= toBase(second, cm) || days(first, second) > 62) return null;
+        Subscription full = series(charges.subList(1, charges.size()), until, cm, false);
+        return full == null || full.frequency() != RecurrenceType.MONTHLY || full.varies() || !samePrice(full.price(), full.firstPrice()) ? null : full;
     }
 
     /**

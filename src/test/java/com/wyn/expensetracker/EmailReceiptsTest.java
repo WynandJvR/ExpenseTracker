@@ -104,7 +104,106 @@ class EmailReceiptsTest {
         assertEquals(1, read(broken + mail("1 Jun 2026", "Shop <a@shop.co>", "Hello", "Hi")).size());
     }
 
+    @Test
+    void oddEmailsAreReadQuicklyAndCorrectly() {
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(5), () -> {
+            for (String bad : List.of("<", "<!--", "<style>", "</", "&#1")) read("From 1@xxx\nFrom: a@b.co\nSubject: x\nDate: 1 Jun 2026 10:00 +0200\nContent-Type: text/html\n\n" + bad.repeat(40_000) + "\n");
+            for (String bad : List.of("a@", "<", " ", "(")) read("From 1@xxx\nFrom: " + bad.repeat(40_000) + "< \nSubject: x\nDate: 1 Jun 2026" + bad.repeat(40_000) + "\n\nHi\n");
+            match(mail("1 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Your receipt", "R1 " + "123 ".repeat(40_000)), paid(5, "2026-06-01", "Blue Door"));
+        });
+    }
+
+    @Test
+    void datesAreReadTheWayPeopleWriteThem() throws IOException {
+        for (String date : List.of("Mon, 1 Jun 2026 10:00:00 +0200", "1 JUN 26 10:00 GMT+0200", "Mon 1 June 2026 10:00:00", "01-Jun-2026 10:00:00 +02:00", "Mon, 1 Jun 2026 08:00:00 GMT (UTC)"))
+            assertEquals(LocalDate.of(2026, 6, 1), read("From 1@xxx\nFrom: a@b.co\nSubject: x\nDate: " + date + "\n\nHi\n").get(0).date(), date);
+    }
+
+    @Test
+    void mailboxesAreSplitOnlyBetweenEmails() throws IOException {
+        String one = "From 1@xxx Mon Jun 01 10:00:00 +0000 2026\nFrom: Caf\u00e9 Blue <a@b.co>\nSubject: x\nDate: 1 Jun 2026 10:00 +0200\n\nHi\n";
+        List<MailReader.Email> two = read(one + one + "\nFrom orders@shop.co we wish you well\n");
+        assertEquals(2, two.size());
+        assertEquals("Caf\u00e9 Blue", two.get(0).from());
+        assertEquals("Hi From orders@shop.co we wish you well", two.get(1).text());
+    }
+
+    @Test
+    void onlyGmailsOwnLabelsLeaveAnEmailOut() throws IOException {
+        String ok = mail("1 Jun 2026", "Shop <a@shop.co>", "Hello", "Hi");
+        assertEquals(1, read(ok.replace("Inbox", "Inbox,Sent to accountant")).size());
+        assertEquals(0, read(ok.replace("Inbox", "=?UTF-8?Q?Inbox=2CSpam?=")).size());
+    }
+
+    @Test
+    void anIncompleteZipSaysSo() throws IOException {
+        Path zip = folder.resolve("takeout.zip");
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zip))) {
+            out.putNextEntry(new ZipEntry("All mail.mbox"));
+            out.write(mail("1 Jun 2026", "Shop <a@shop.co>", "Hello", "Hi").getBytes(StandardCharsets.UTF_8));
+        }
+        Files.write(zip, Arrays.copyOf(Files.readAllBytes(zip), (int) Files.size(zip) - 40));
+        assertTrue(assertThrows(IOException.class, () -> read(zip.toFile())).getMessage().contains("Download it again"));
+    }
+
     // ------------------------------------------------------------ matching
+
+    @Test
+    void onlyProofOfPaymentIsAReceipt() {
+        for (String no : List.of("Payment unsuccessful", "Your invoice is due", "Complete your order", "Payment could not be processed", "Credit note for order 7",
+            "Your order was not paid", "Your payment didn't go through", "Order your favourite pizza today")) assertFalse(ReceiptMatcher.isReceipt(no), no);
+        for (String yes : List.of("Your order 77 is confirmed", "Tax invoice 12", "Payment received", "Thank you for your purchase")) assertTrue(ReceiptMatcher.isReceipt(yes), yes);
+    }
+
+    @Test
+    void amountsAreReadInEveryUsualStyle() throws IOException {
+        Expense paid = paid(1250.50, "2026-06-01", "Blue Door");
+        for (String style : List.of("R1.250,50", "R1,250.50", "R 1250.50", "ZAR 1 250,50", "1250.50 ZAR"))
+            assertEquals(1, match(mail("1 Jun 2026", "Blue Door <a@b.co>", "Your receipt", style), paid).size(), style);
+        assertEquals(0, match(mail("1 Jun 2026", "Blue Door <a@b.co>", "Your receipt", "R1.250,50"), paid(1, "2026-06-01", "Blue Door")).size());
+        assertEquals(1, match(mail("1 Jun 2026", "Blue Door <a@b.co>", "Your receipt", "R250 120 Main Road"), paid(250, "2026-06-01", "Blue Door")).size());
+        currencies.setExchangeRates(Map.of("USD", 17.5, "EUR", 20.0));
+        for (String style : List.of("US$1,250.50", "$1250.50", "1,250.50 USD"))
+            assertEquals(1, match(mail("1 Jun 2026", "Blue Door <a@b.co>", "Your receipt", "Total " + style), paid(1250.5 * 17.5, "2026-06-01", "Blue Door")).size(), style);
+        assertEquals(1, match(mail("1 Jun 2026", "Blue Door <a@b.co>", "Your receipt", "Total 49,90 €"), paid(998, "2026-06-01", "Blue Door")).size());
+    }
+
+    @Test
+    void sharedScrapsOfANameProveNothing() throws IOException {
+        assertEquals(0, match(mail("1 Jun 2026", "Domino's <a@dominos.co.za>", "Your receipt", "R99.00"), paid(99, "2026-06-01", "POS Purchase McDonald's")).size());
+        assertEquals(0, match(mail("1 Jun 2026", "Red Window <a@redwindow.co.za>", "Your receipt", "R99.00"), paid(99, "2026-06-01", "POS Purchase Bluedoor.co.za")).size());
+        assertEquals(0, match(mail("1 Jun 2026", "Green Town Books <a@gtb.co.za>", "Your receipt", "R99.00"), paid(99, "2026-06-01", "POS Purchase Petrolco Green Hill")).size());
+    }
+
+    @Test
+    void aPaymentWithoutANameMustBeTheWholeTotal() throws IOException {
+        String order = mail("1 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Your order", "Was R900.00 Delivery R50.00 Total R820.00");
+        assertEquals(0, match(order, paid(50, "2026-06-01", "Card purchase")).size());
+        assertEquals(1, match(order, paid(820, "2026-06-01", "Card purchase")).size());
+        assertEquals(0, match(mail("1 Jun 2026", "Blue Door <a@bluedoor.co.za>", "New on our order page", "Only R89.90"), paid(89.90, "2026-06-01", "Card purchase")).size());
+    }
+
+    @Test
+    void equalPaymentsEachGetTheirOwnReceipt() throws IOException {
+        String later = mail("4 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Receipt two", "R35.00"), earlier = mail("2 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Receipt one", "R35.00");
+        List<ReceiptMatcher.Match> found = match(later + earlier, paid(35, "2026-06-03", "Blue Door"), paid(35, "2026-06-05", "Blue Door"));
+        assertEquals(List.of("Receipt two", "Receipt one"), found.stream().map(ReceiptMatcher.Match::subject).toList());
+    }
+
+    @Test
+    void theForeignAmountTheBankPrintsDecides() throws IOException {
+        currencies.setExchangeRates(Map.of("USD", 16.5));
+        String receipt = mail("1 Jun 2026", "Pixelcloud <a@pixelcloud.io>", "Your receipt", "Total $10.40");
+        List<ReceiptMatcher.Match> found = match(receipt, paid(168, "2026-06-01", "POS Purchase Pixelcloud Storage"), paid(171.60, "2026-06-03", "POS Purchase 10.40 Pixelcloud"));
+        assertEquals(1, found.size());
+        assertEquals(171.60, found.get(0).payment().getAmount());
+        assertEquals(0, match(receipt, paid(171.60, "2026-06-03", "POS Purchase 10.50 Pixelcloud")).size());
+    }
+
+    @Test
+    void oneEmailCannotSetTheExchangeRate() throws IOException {
+        assertEquals(0, match(mail("1 Jun 2026", "Pixelcloud <a@pixelcloud.io>", "Your receipt", "Total $17.39 Total $20.00 Amount $2.61"), paid(5000, "2026-06-01", "Pixelcloud")).size());
+    }
 
     @Test
     void theShopAndTheAmountMustBothAgree() throws IOException {
@@ -129,6 +228,13 @@ class EmailReceiptsTest {
         String receipt = mail("1 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Your receipt", "R99.00");
         assertEquals(1, match(receipt, paid(99, "2026-06-01", "Blue Door"), paid(99, "2026-06-02", "Blue Door")).size());
         assertEquals(2, match(receipt + receipt, paid(99, "2026-06-01", "Blue Door"), paid(99, "2026-06-02", "Blue Door")).size());
+    }
+
+    @Test
+    void aCancelledOrderIsNotAReceipt() {
+        assertFalse(ReceiptMatcher.isReceipt("Order 77 cancelled"));
+        assertFalse(ReceiptMatcher.isReceipt("Payment canceled"));
+        assertTrue(ReceiptMatcher.isReceipt("Payment received for order 77"));
     }
 
     @Test
@@ -159,9 +265,29 @@ class EmailReceiptsTest {
     // ------------------------------------------------------------ attaching
 
     @Test
+    void onlyANameCutInTheMiddleOfAWordIsCompleted() {
+        assertTrue(TransactionActions.isCutOff("blue door c", "Blue Door Coffee"));
+        assertTrue(TransactionActions.isCutOff("bluedoorcof", "Blue Door Coffee"));
+        assertFalse(TransactionActions.isCutOff("blue", "Blue Door Coffee"));
+        assertFalse(TransactionActions.isCutOff("blue door coffee", "Blue Door Coffee"));
+    }
+
+    @Test
+    void redoKeepsAReceiptAddedByHandMeanwhile() throws IOException {
+        manager.loadExpenses(List.of(paid(20, "2026-06-01", "Blue Door")));
+        actions.attachReceipts(match(mail("1 Jun 2026", "Blue Door <a@b.co>", "Your receipt", "R20.00"), manager.getExpenses().get(0)));
+        manager.undo();
+        manager.getExpenses().get(0).setReceiptPath("mine.png");
+        manager.redo();
+        assertEquals("mine.png", manager.getExpenses().get(0).getReceiptPath());
+        manager.undo();
+        assertEquals("mine.png", manager.getExpenses().get(0).getReceiptPath());
+    }
+
+    @Test
     void attachingSaysWhoItWasAndUndoTakesItAllBack() throws IOException {
         manager.loadExpenses(List.of(paid(80, "2026-06-01", "Card purchase"), paid(20, "2026-06-01", "POS Purchase Yoco *Blue Door C")));
-        String mbox = mail("1 Jun 2026", "Steers <a@steers.co.za>", "Your order", "R80.00")
+        String mbox = mail("1 Jun 2026", "Steers <a@steers.co.za>", "Your order", "Total R80.00")
             + mail("1 Jun 2026", "Yoco Receipts <r@yoco.com>", "Receipt from Blue Door Coffee for R20.00", "R20.00");
         List<ReceiptMatcher.Match> found = match(mbox, manager.getExpenses().toArray(new Expense[0]));
         assertEquals(2, found.size());
@@ -180,7 +306,7 @@ class EmailReceiptsTest {
 
         manager.undo();
         assertTrue(manager.getExpenses().stream().allMatch(e -> e.getReceiptPath() == null && "Uncategorized".equals(e.getCategory())));
-        assertEquals("POS Purchase Yoco *Blue Door C", state.shownName(manager.getExpenses().get(1)));
+        assertEquals("Blue Door C", state.shownName(manager.getExpenses().get(1)));
         assertFalse(file.exists());
         manager.redo();
         assertTrue(file.exists());

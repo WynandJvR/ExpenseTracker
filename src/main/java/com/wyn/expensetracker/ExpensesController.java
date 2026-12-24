@@ -270,13 +270,13 @@ public class ExpensesController {
         long same = state.getExpenseList().stream().filter(x -> key.equals(PayeeNames.key(x.getDescription()))).count();
         new FormDialog(state.getStage(), "Rename", "Save")
             .note((same == 1 ? "Shown on this transaction" : "Shown on all " + same + " of these transactions")
-                + " and on future ones. Leave it empty to go back to the bank's text.")
+                + " and on future ones. Leave it empty to go back to the usual name.")
             .add(FormDialog.field("Name", name), Ui.wrapped("Bank's text: " + e.getDescription(), "faint-text"))
             .onSubmit(() -> {
-                // Saving the bank's own text unchanged isn't a name.
+                // Saving it unchanged isn't a name.
                 String typed = name.getText().trim();
-                TransactionActions.Result r = actions.rename(e, typed.equals(e.getDescription().trim()) ? "" : typed);
-                if (r.ok()) report(r, typed.isEmpty() ? "Showing the bank's text again" : "Renamed to " + typed);
+                TransactionActions.Result r = actions.rename(e, typed.equals(e.getDescription().trim()) || typed.equals(SharedState.usualName(e)) ? "" : typed);
+                if (r.ok()) report(r, typed.isEmpty() ? "Showing the usual name again" : "Renamed to " + typed);
                 return r.error();
             })
             .show(name);

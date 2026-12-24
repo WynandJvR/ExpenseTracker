@@ -73,9 +73,8 @@ public class DrillDownDialog {
         // Lists the actual charges, so the bank's text stays visible next to a name the user gave.
         descCol.setCellValueFactory(cd -> {
             Expense e = cd.getValue();
-            String name = state.shownName(e);
-            return new javafx.beans.property.SimpleStringProperty(
-                name.isEmpty() || name.equals(e.getDescription()) ? name : name + " · " + e.getDescription());
+            String name = state.getPayeeNames().nameFor(e.getDescription()), bank = e.getDescription() == null ? "" : e.getDescription();
+            return new javafx.beans.property.SimpleStringProperty(name == null ? bank : name + " · " + bank);
         });
 
         table.getColumns().addAll(amountCol, categoryCol, dateCol, descCol);

@@ -96,6 +96,23 @@ class StatementImportTest {
     }
 
     @Test
+    void liquorShopsAtSupermarketsAndCarHireAreFiledRight() {
+        assertEquals("Alcohol", TransactionClassifier.builtInCategory("POS Purchase Checkers Liquorshop"));
+        assertEquals("Alcohol", TransactionClassifier.builtInCategory("POS Purchase Tops At Spar"));
+        assertEquals("Groceries", TransactionClassifier.builtInCategory("POS Purchase Checkers Hyper"));
+        assertEquals("Travel", TransactionClassifier.builtInCategory("POS Purchase Avis Rent A Car"));
+    }
+
+    @Test
+    void aRefundGoesWhereThePurchaseWent() {
+        LocalDate d = LocalDate.of(2026, 5, 20);
+        Expense bought = new Expense(1500, "Shopping", d.minusDays(5), "POS Purchase Blue Door");
+        assertEquals("Shopping", TransactionClassifier.refundedCategory(1500, d, java.util.stream.Stream.of(bought)));
+        assertNull(TransactionClassifier.refundedCategory(1500, d, java.util.stream.Stream.of(bought, new Expense(1500, "Travel", d.minusDays(9), "Hotel"))), "no telling which");
+        assertNull(TransactionClassifier.refundedCategory(1500, d.plusDays(90), java.util.stream.Stream.of(bought)));
+    }
+
+    @Test
     void userRulesBeatBuiltInsAndLongestKeywordWins() {
         CategorizationRules rules = new CategorizationRules();
         rules.addRule("uber", "Transport");

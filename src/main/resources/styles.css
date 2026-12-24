@@ -343,6 +343,12 @@
 .table-row-cell:selected .table-cell { -fx-text-fill: -c-text; -fx-border-color: transparent; }
 .table-view .placeholder .label { -fx-text-fill: -c-text-3; }
 .table-cell.amount-column { -fx-alignment: center-right; }
+/* Totals under a table, lined up with its amounts and ruled off as in a ledger */
+.ledger-total { -fx-padding: 10 14 0 14; -fx-spacing: 6; }
+.ledger-label { -fx-text-fill: -c-text-2; }
+.ledger-amount { -fx-text-fill: -c-text; }
+.ledger-result { -fx-border-color: -c-text-3 transparent transparent transparent; -fx-border-width: 1; -fx-padding: 8 0 0 0; }
+.ledger-result .label { -fx-text-fill: -c-text; -fx-font-weight: 700; }
 .table-view .column-header.amount-column .label { -fx-alignment: center-right; }
 .category-pill {
     -fx-background-color: transparent;

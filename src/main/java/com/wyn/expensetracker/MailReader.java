@@ -9,23 +9,26 @@ import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
+import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
 
 /** Reads exported email: a Google Takeout zip, an .mbox file or a single .eml. Nothing is sent anywhere. */
 final class MailReader {
@@ -33,10 +36,13 @@ final class MailReader {
     record Email(LocalDate date, String from, String address, String subject, String text, List<byte[]> pdfs) {}
 
     /** Bigger messages are holiday photos, not receipts. */
-    private static final int MAX_MESSAGE = 40_000_000;
+    private static final int MAX_MESSAGE = 12_000_000;
+    /** No real header is longer, and a broken one mustn't keep the reader busy. */
+    private static final int MAX_HEADER = 4_000;
     private static final int MAX_LINE = 1_000_000;
     private static final int MAX_DEPTH = 8;
-    private static final Pattern NOT_RECEIVED = Pattern.compile("\\b(Sent|Drafts?|Spam|Trash|Bin)\\b");
+    /** Gmail's own labels for mail that was sent or thrown away, in English and Afrikaans. */
+    private static final Set<String> NOT_RECEIVED = Set.of("sent", "draft", "drafts", "spam", "trash", "bin", "gestuur", "konsepte", "gemorspos", "asblik");
 
     private MailReader() {}
 
@@ -52,26 +58,37 @@ final class MailReader {
 
     /** Passes on the wanted emails that were received, and returns how many emails there were in all. */
     static int read(File file, Wanted wanted, Consumer<Email> each) throws IOException {
-        try (InputStream in = new BufferedInputStream(new FileInputStream(file), 1 << 16)) {
-            if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) return readMessages(in, wanted, each);
-            int count = 0;
-            ZipInputStream zip = new ZipInputStream(in, StandardCharsets.UTF_8);
-            for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
-                if (isMailName(entry.getName().toLowerCase(Locale.ROOT))) count += readMessages(zip, wanted, each);
+        String name = file.getName().toLowerCase(Locale.ROOT);
+        if (!name.endsWith(".zip")) {
+            try (InputStream in = new FileInputStream(file)) {
+                return readMessages(in, name, wanted, each);
             }
-            return count;
         }
+        int count = 0;
+        try (ZipFile zip = new ZipFile(file, StandardCharsets.ISO_8859_1)) {
+            for (ZipEntry entry : Collections.list(zip.entries())) {
+                String inner = entry.getName().toLowerCase(Locale.ROOT);
+                if (!isMailName(inner)) continue;
+                try (InputStream in = zip.getInputStream(entry)) {
+                    count += readMessages(in, inner, wanted, each);
+                }
+            }
+        } catch (ZipException e) {
+            throw new IOException("the download isn't complete or is damaged. Download it again.", e);
+        }
+        return count;
     }
 
     /** Messages in an mbox start with a "From " line after an empty one; an .eml is one message without it. */
-    private static int readMessages(InputStream in, Wanted wanted, Consumer<Email> each) throws IOException {
-        Lines lines = new Lines(in);
+    private static int readMessages(InputStream in, String name, Wanted wanted, Consumer<Email> each) throws IOException {
+        Lines lines = new Lines(new BufferedInputStream(in, 1 << 16));
+        boolean mailbox = !name.endsWith(".eml");
         ByteArrayOutputStream message = new ByteArrayOutputStream();
         int count = 0;
         boolean afterBlank = true, any = false;
         while (true) {
             byte[] line = lines.next();
-            boolean starts = line != null && afterBlank && startsWithFrom(line);
+            boolean starts = line != null && mailbox && startsWithFrom(line, afterBlank);
             if ((starts || line == null) && any) {
                 count++;
                 Email email = message.size() >= MAX_MESSAGE ? null : parse(message.toString(StandardCharsets.ISO_8859_1), wanted);
@@ -121,11 +138,13 @@ final class MailReader {
     }
 
     /** "From 123@xxx Mon Jun 01 …", which ordinary text starting with "From" doesn't look like. */
-    private static final Pattern SEPARATOR = Pattern.compile("From (\\S+@\\S+|\\S+ .*\\d\\d:\\d\\d.*\\d{4})[^\\r\\n]*\\R?");
+    private static final Pattern SEPARATOR = Pattern.compile("From (\\S+@\\S+\\s*|\\S+ .*\\d\\d:\\d\\d.*\\d{4}.*)\\R?");
+    /** Unmistakable even when the empty line before it is missing. */
+    private static final Pattern FULL_SEPARATOR = Pattern.compile("From \\S+@\\S+ (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\p{L}{3} .*\\d\\d:\\d\\d.*\\d{4}.*\\R?");
 
-    private static boolean startsWithFrom(byte[] line) {
+    private static boolean startsWithFrom(byte[] line, boolean afterBlank) {
         return line.length > 5 && line.length < 1000 && line[0] == 'F' && line[1] == 'r' && line[2] == 'o' && line[3] == 'm' && line[4] == ' '
-            && SEPARATOR.matcher(new String(line, StandardCharsets.ISO_8859_1)).matches();
+            && (afterBlank ? SEPARATOR : FULL_SEPARATOR).matcher(new String(line, StandardCharsets.ISO_8859_1)).matches();
     }
 
     // ------------------------------------------------------------ one message
@@ -135,21 +154,28 @@ final class MailReader {
         try {
             Map<String, String> headers = headers(raw);
             LocalDate date = date(headers.get("date"));
-            if (date == null || date.isBefore(wanted.since) || NOT_RECEIVED.matcher(headers.getOrDefault("x-gmail-labels", "")).find()) return null;
+            if (date == null || date.isBefore(wanted.since) || !received(headers.getOrDefault("x-gmail-labels", ""))) return null;
             String subject = decodeWords(headers.getOrDefault("subject", "")).trim();
             if (!wanted.subject.test(subject)) return null;
             StringBuilder text = new StringBuilder();
             List<byte[]> pdfs = new ArrayList<>();
             readPart(raw, headers, text, pdfs, 0);
-            String from = decodeWords(headers.getOrDefault("from", ""));
-            Matcher address = Pattern.compile("<?([^<>\\s]+@[^<>\\s]+)>?\\s*$").matcher(from);
-            String mail = address.find() ? address.group(1) : "";
-            String name = from.replaceFirst("\\s*<[^<>]*>\\s*$", "").replace("\"", "").trim();
+            // "Blue Door <orders@bluedoor.co.za>", or just the address.
+            String from = decodeWords(headers.getOrDefault("from", "")).trim();
+            int open = from.lastIndexOf('<');
+            String mail = from.substring(open < 0 ? from.lastIndexOf(' ') + 1 : open + 1).replace(">", "").trim();
+            if (mail.indexOf('@') < 0) mail = "";
+            String name = (open < 0 ? from : from.substring(0, open)).replace("\"", "").trim();
             return new Email(date, name, mail, subject,
                 text.toString().replaceAll("[\\s\\u00a0\\u200b-\\u200f\\u202f\\ufeff]+", " ").trim(), pdfs);
         } catch (RuntimeException | StackOverflowError e) {
             return null; // one broken email mustn't stop the rest
         }
+    }
+
+    private static boolean received(String labels) {
+        for (String label : decodeWords(labels).split(",")) if (NOT_RECEIVED.contains(label.replace("\"", "").trim().toLowerCase(Locale.ROOT))) return false;
+        return true;
     }
 
     private static void readPart(String raw, Map<String, String> headers, StringBuilder text, List<byte[]> pdfs, int depth) {
@@ -186,13 +212,13 @@ final class MailReader {
             at = end < 0 ? raw.length() : end + 1;
             if (line.isEmpty()) break;
             if (Character.isWhitespace(line.charAt(0))) {
-                if (name != null) headers.merge(name, line.trim(), (a, b) -> a + " " + b);
+                if (name != null) headers.merge(name, line.trim(), (a, b) -> a.length() + b.length() > MAX_HEADER ? a : a + " " + b);
                 continue;
             }
             int colon = line.indexOf(':');
             name = colon <= 0 ? null : line.substring(0, colon).toLowerCase(Locale.ROOT);
             if (name != null && headers.containsKey(name)) name = null; // the first one counts
-            if (name != null) headers.put(name, line.substring(colon + 1).trim());
+            if (name != null) headers.put(name, line.substring(colon + 1, Math.min(line.length(), colon + 1 + MAX_HEADER)).trim());
         }
         return headers;
     }
@@ -241,35 +267,76 @@ final class MailReader {
 
     /** Names and subjects with accents are sent as "=?UTF-8?Q?Caf=C3=A9?=". */
     static String decodeWords(String header) {
-        String joined = header.replaceAll("(\\?=)\\s+(=\\?)", "$1$2");
+        String joined = accented(header).replaceAll("(\\?=)\\s+(=\\?)", "$1$2");
         return ENCODED_WORD.matcher(joined).replaceAll(m -> {
             byte[] bytes = m.group(2).equalsIgnoreCase("B") ? decode(m.group(3), "base64") : unquote(m.group(3).replace('_', ' '));
             return Matcher.quoteReplacement(new String(bytes, charset(m.group(1))));
         });
     }
 
+    /** Some senders put accents in a header as they are, in UTF-8. */
+    private static String accented(String header) {
+        if (header.chars().allMatch(c -> c < 0x80)) return header;
+        String text = new String(header.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
+        return text.indexOf('\ufffd') < 0 ? text : header;
+    }
+
     /** The words of an HTML email. */
     private static String plain(String html) {
-        String text = html.replaceAll("(?is)<(style|script|head)\\b.*?</\\1\\s*>|<!--.*?-->", " ").replaceAll("<[^>]*>", " ")
+        String text = withoutTags(html)
             .replaceAll("(?i)&nbsp;|&#160;|&#xa0;", " ").replace("&pound;", "£").replace("&euro;", "€").replace("&quot;", "\"").replace("&apos;", "'");
         return Pattern.compile("&#(\\d{1,6});").matcher(text)
             .replaceAll(m -> Matcher.quoteReplacement(Character.isValidCodePoint(Integer.parseInt(m.group(1))) ? Character.toString(Integer.parseInt(m.group(1))) : " "))
             .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
     }
 
-    private static final List<DateTimeFormatter> DATES = List.of(
-        DateTimeFormatter.ofPattern("d MMM yyyy H:mm[:ss] Z", Locale.ENGLISH), DateTimeFormatter.ofPattern("d MMM yyyy H:mm[:ss] z", Locale.ENGLISH));
+    private static final Pattern HIDDEN_START = Pattern.compile("(?i)<(style|script|head)\\b");
 
-    private static LocalDate date(String header) {
-        if (header == null) return null;
-        String text = header.replaceAll("\\(.*?\\)", " ").replaceFirst("^\\s*\\p{L}+\\s*,", "").replaceAll("\\s+", " ").trim();
-        for (DateTimeFormatter format : DATES) {
-            try {
-                return ZonedDateTime.parse(text, format).withZoneSameInstant(ZoneId.systemDefault()).toLocalDate();
-            } catch (DateTimeException e) {
-                // try the next one
+    /** One pass from start to end, so that broken HTML can't take long. */
+    private static String withoutTags(String html) {
+        StringBuilder text = new StringBuilder(html.length() / 2);
+        Set<String> neverClosed = new java.util.HashSet<>();
+        Matcher hidden = HIDDEN_START.matcher(html);
+        for (int at = 0; at < html.length(); ) {
+            int open = html.indexOf('<', at);
+            text.append(html, at, open < 0 ? html.length() : open).append(' ');
+            if (open < 0) break;
+            hidden.region(open, html.length());
+            String close = html.startsWith("<!--", open) ? "-->" : hidden.lookingAt() ? "</" + hidden.group(1).toLowerCase(Locale.ROOT) : ">";
+            int end = neverClosed.contains(close) ? -1 : close.startsWith("</") ? indexIgnoringCase(html, close, open) : html.indexOf(close, open);
+            if (end < 0) {
+                neverClosed.add(close);
+                end = close.equals(">") ? -1 : html.indexOf('>', open);
+                if (end < 0) break;
+                at = end + 1;
+            } else {
+                at = close.startsWith("</") ? end : end + close.length();
             }
         }
-        return null;
+        return text.toString();
+    }
+
+    private static int indexIgnoringCase(String text, String wanted, int from) {
+        for (int i = text.indexOf("</", from); i >= 0; i = text.indexOf("</", i + 2)) if (text.regionMatches(true, i, wanted, 0, wanted.length())) return i;
+        return -1;
+    }
+
+    private static final Pattern DATE = Pattern.compile("(?<!\\d)(\\d{1,2})[ -]+(\\p{L}{3})\\p{L}*[. -]+(\\d{4}|\\d{2})(?!\\d)(?:\\s+(\\d{1,2}):(\\d{2}))?(?:.*?([+-]\\d{2}):?(\\d{2})(?!\\d))?");
+    private static final List<String> MONTHS = List.of("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec");
+
+    /** "Tue, 2 Jun 2026 23:30:00 +0200", and the ways old and careless programs write it. Null when it isn't a date. */
+    private static LocalDate date(String header) {
+        Matcher m = DATE.matcher(header == null ? "" : header.substring(0, Math.min(header.length(), 200)));
+        if (!m.find()) return null;
+        int month = MONTHS.indexOf(m.group(2).toLowerCase(Locale.ROOT)) + 1, year = Integer.parseInt(m.group(3));
+        try {
+            LocalDate day = LocalDate.of(year < 100 ? 2000 + year : year, month, Integer.parseInt(m.group(1)));
+            if (m.group(4) == null) return day;
+            LocalDateTime sent = day.atTime(Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)));
+            ZoneId zone = m.group(6) != null ? ZoneOffset.of(m.group(6) + ":" + m.group(7)) : header.matches(".*\\b(GMT|UTC?|Z)\\b.*") ? ZoneOffset.UTC : ZoneId.systemDefault();
+            return sent.atZone(zone).withZoneSameInstant(ZoneId.systemDefault()).toLocalDate();
+        } catch (DateTimeException e) {
+            return null;
+        }
     }
 }

@@ -126,7 +126,7 @@ public class CategorizationRules {
             if (keyword.toString().split(" ").length >= 3) break;
         }
         String result = keyword.toString().trim();
-        return normalize(result.toLowerCase()).length() >= 3 ? result : null;
+        return normalize(result.toLowerCase()).length() >= 3 && !MerchantNames.isOnlyBankWords(result) ? result : null;
     }
 
     /**
