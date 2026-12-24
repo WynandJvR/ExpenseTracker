@@ -1,0 +1,46 @@
+# Pushing a tag like v2.3.0 tests the app, builds the Windows installer and publishes both as a release.
+# The tag's message becomes the release notes.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Test and package
+        run: mvn -B -q package
+      - name: Build the installer
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          New-Item -ItemType Directory build\app -Force | Out-Null
+          Copy-Item target\expensetracker-1.0-SNAPSHOT.jar build\app\expensetracker.jar
+          $env:Path += ";${env:WIX}bin"
+          # The upgrade ID must never change: it's how Windows knows to replace an older version.
+          jpackage --type exe --name ExpenseTracker --app-version $version --vendor Wyn --description "Personal Expense Tracker" `
+            --input build\app --main-jar expensetracker.jar --main-class com.wyn.expensetracker.Launcher --icon src\main\resources\expenseIcon.ico `
+            --java-options "-Dfile.encoding=UTF-8" --win-per-user-install --win-menu --win-menu-group ExpenseTracker --win-shortcut `
+            --win-upgrade-uuid 6F1D3C2A-8B4E-4C1F-9A7D-2E5B8C0F4A91 --dest build\out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check that it installs and starts
+        run: |
+          $exe = (Get-Item build\out\*.exe).FullName
+          $setup = Start-Process $exe -ArgumentList '/quiet', '/norestart' -Wait -PassThru
+          $app = Start-Process "$env:LOCALAPPDATA\ExpenseTracker\ExpenseTracker.exe" -PassThru
+          Start-Sleep 15
+          if ($setup.ExitCode -or $app.HasExited) { throw "The installed app doesn't run" }
+          Stop-Process -Id $app.Id -Force
+      - name: Publish
+        run: gh release create ${{ github.ref_name }} (Get-Item build\out\*.exe).FullName --title "ExpenseTracker ${{ github.ref_name }}" --notes-from-tag --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

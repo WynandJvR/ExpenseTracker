@@ -35,10 +35,14 @@ A desktop app (JavaFX) that turns your bank statements into a clear picture of w
 - Undo and redo, including from the message after each change; export to Excel
 
 ### Planning
-- **Recurring** bills and income (daily → yearly, per-occurrence skip/edit)
+- **Recurring** bills and income (daily → yearly, per-occurrence skip/edit), with what they come to in a month
 - **Analytics** — spending by category, trends, income vs spending, budgets, projections and a cash-flow calendar
 - **Debts** — amortisation schedules; link a debt to a keyword so its debit orders count as payments
 - **Savings goals**, multiple profiles, multi-currency with exchange rates
+
+## Install
+
+On Windows, download the installer from the [latest release](https://github.com/WynandJvR/ExpenseTracker/releases/latest). On other systems, build it as below.
 
 ## Prerequisites
 
@@ -49,7 +53,7 @@ A desktop app (JavaFX) that turns your bank statements into a clear picture of w
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/ExpenseTracker.git
+git clone https://github.com/WynandJvR/ExpenseTracker.git
 cd ExpenseTracker
 
 # Run the application
