@@ -43,6 +43,16 @@ class TransactionActionsTest {
     }
 
     @Test
+    void onlyUncategorisedPaymentsGetACategoryFromTheShopList() {
+        load(row(90, "Uncategorized", "POS Purchase Car Wash Main Road"), row(80, "Gifts", "POS Purchase Car Wash Main Road"),
+            row(70, "Uncategorized", "Card purchase"));
+        Map<Expense, String> found = ImportController.categoriesForUncategorized(state);
+        assertEquals(Set.of("Transport"), Set.copyOf(found.values()));
+        assertSame(manager.getExpenses().get(0), found.keySet().iterator().next());
+        assertEquals("Uncategorized", manager.getExpenses().get(0).getCategory(), "looking changes nothing");
+    }
+
+    @Test
     void mergingCategoriesKeepsTransfersInStepAndCanBeRolledBack() {
         load(row(4000, "Transfers", "A"), row(300, "Gifts", "B"));
         var before = manager.snapshotCategories();

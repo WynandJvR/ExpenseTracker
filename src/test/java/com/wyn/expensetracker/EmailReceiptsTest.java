@@ -132,6 +132,14 @@ class EmailReceiptsTest {
     }
 
     @Test
+    void thePaymentEmailIsABetterReceiptThanTheDeliveryOne() throws IOException {
+        String paid = mail("1 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Payment received for order 7", "R99.00");
+        String delivered = mail("3 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Your order 7 has been delivered", "R99.00");
+        assertEquals("Payment received for order 7", match(delivered + paid, paid(99, "2026-06-03", "Blue Door")).get(0).subject());
+        assertEquals(1, match(delivered, paid(99, "2026-06-03", "Blue Door")).size(), "still better than nothing");
+    }
+
+    @Test
     void foreignReceiptsFollowTheRateTheBankUses() throws IOException {
         StringBuilder mbox = new StringBuilder();
         List<Expense> payments = new ArrayList<>();

@@ -39,6 +39,8 @@ final class ReceiptMatcher {
 
     private static final Pattern RECEIPT = Pattern.compile("(?i)\\b(receipt|invoice|order|payment|paid|purchase|kwitansie|faktuur|bestelling)\\b");
     private static final Pattern NOT_PROOF = Pattern.compile("(?i)\\b(quote|quotation|statement|unpaid|overdue|failed|declined|reminder|refund(ed)?|sale|% off|jobs?)\\b");
+    /** About the parcel rather than the payment. */
+    private static final Pattern DELIVERY = Pattern.compile("(?i)\\b(on (its|the) way|out for delivery|delivered|delivery|shipped|dispatched|courier|collected|collection)\\b");
     private static final String NUMBER = "(\\d{1,3}(?:[ ,\\u00a0\\u202f]\\d{3})+(?:[.,]\\d{2})?(?!\\d)|\\d+(?:[.,]\\d{2})?(?!\\d))";
     private static final Map<String, String> FOREIGN = Map.of("USD", "$", "EUR", "€", "GBP", "£");
     private static final Pattern FROM_SHOP = Pattern.compile(
@@ -95,7 +97,9 @@ final class ReceiptMatcher {
         if (amounts.isEmpty() && foreign.isEmpty()) return null;
         String shop = shopName(email);
         Set<String> names = words(shop + " " + email.from() + " " + email.address().replaceFirst("^.*@", "").replaceFirst("\\.(co|com|org|net)?\\.?\\p{L}+$", ""));
-        return new Candidate(email, shop, names, amounts, foreign, pdf);
+        // A big mailbox has thousands of these, so keep only what a match needs.
+        MailReader.Email kept = new MailReader.Email(email.date(), email.from(), email.address(), email.subject(), pdf == null ? email.text() : "", List.of());
+        return new Candidate(kept, shop, names, amounts, foreign, pdf);
     }
 
     /** "Receipt from Blue Door for R20" names the shop better than the payment company that sent it. */
@@ -164,7 +168,8 @@ final class ReceiptMatcher {
             });
             if (fits) pairs.add(p);
         }
-        pairs.sort(Comparator.comparingInt((Pair p) -> -p.strength).thenComparingLong(Pair::gap));
+        pairs.sort(Comparator.comparingInt((Pair p) -> -p.strength)
+            .thenComparing(p -> DELIVERY.matcher(p.mail.email.subject()).find()).thenComparingLong(Pair::gap));
         Set<Object> used = Collections.newSetFromMap(new IdentityHashMap<>());
         List<Match> matches = new ArrayList<>();
         for (Pair p : pairs) {

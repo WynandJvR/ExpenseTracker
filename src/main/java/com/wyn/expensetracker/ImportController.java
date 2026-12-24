@@ -62,6 +62,8 @@ public class ImportController {
     private SharedState state;
     private ImportRegistry registry;
     private boolean busy;
+    /** Older transactions that got a category in the latest import. */
+    private int olderSorted;
     /** Set when import history can't be saved or read; the silent folder scan stops until restart. */
     private boolean autoScanPaused;
     /** path|size|modified of folder files already looked at, so focus scans don't re-read them. */
@@ -298,8 +300,6 @@ public class ImportController {
             else if (interactive) showMsg("Those files aren't bank statements (PDF, CSV, OFX or QIF) or exported email (ZIP or MBOX).", true);
             return;
         }
-        // Receipts are matched to payments, so the statements have to be in first.
-        if (!mail.isEmpty()) showMsg("The statements go first. Drop the email file again once they're in.", false);
         // Snapshot everything the background thread reads (rules, history, ledger) here on the FX thread.
         StatementImporter importer = new StatementImporter(state.getCategorizationRules(), registry,
             new ArrayList<>(state.getManager().getExpenses()));
@@ -346,6 +346,8 @@ public class ImportController {
             } finally {
                 setBusy(false);
             }
+            // Receipts are matched to payments, so email dropped along with statements waits for them.
+            if (!mail.isEmpty()) findReceipts(mail);
         });
         task.setOnFailed(e -> {
             busyLabel.textProperty().unbind();
@@ -416,7 +418,7 @@ public class ImportController {
             org.apache.pdfbox.text.PDFTextStripper stripper = new org.apache.pdfbox.text.PDFTextStripper();
             stripper.setEndPage(4);
             return stripper.getText(doc);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | StackOverflowError e) { // a damaged file mustn't stop the rest
             return "";
         }
     }
@@ -439,21 +441,24 @@ public class ImportController {
                 records.add(StatementImporter.recordFor(p, importId));
                 fingerprints.put(importId, StatementImporter.fingerprintsOf(p));
             }
-            for (Expense e : all) {
-                if (!state.getCategories().contains(e.getCategory())) state.getCategories().add(e.getCategory());
-            }
-
             ExpenseManager manager = state.getManager();
             ImportRegistry reg = registry;
             boolean[] rollingBack = {false};
+            // Rules and the shop list may know more by now than when older statements came in.
+            Map<Expense, String> older = categoriesForUncategorized(state);
+            olderSorted = older.size();
+            java.util.stream.Stream.concat(all.stream().map(Expense::getCategory), older.values().stream()).distinct()
+                .filter(c -> !state.getCategories().contains(c)).toList().forEach(state.getCategories()::add);
             Command cmd = new Command() {
                 @Override public void execute() {
                     manager.addExpenses(all);
+                    older.forEach(TransactionType::recategorize);
                     for (ImportRegistry.StatementRecord r : records) reg.record(r, fingerprints.get(r.importId));
                     state.getImportLogs().addAll(logs);
                     saveRegistryQuietly(); // also on redo, so a restart doesn't re-import it
                 }
                 @Override public void undo() {
+                    older.keySet().forEach(e -> TransactionType.recategorize(e, TransactionClassifier.UNCATEGORIZED));
                     for (Expense e : all) manager.removeExpense(e);
                     // Undo marks the files dismissed so the folder scan doesn't re-import them; a
                     // rollback after a failed save doesn't (the file should be retried later).
@@ -527,6 +532,12 @@ public class ImportController {
 
         for (StatementImporter.Prepared p : prepared) {
             resultBox.getChildren().add(resultLine(p));
+        }
+        if (imported > 0 && olderSorted > 0) {
+            Label sorted = new Label("Also found a category for " + olderSorted + " older transaction" + (olderSorted == 1 ? "" : "s") + " that didn't have one.");
+            sorted.getStyleClass().add("muted-text");
+            sorted.setWrapText(true);
+            resultBox.getChildren().add(sorted);
         }
 
         if (uncategorized > 0) {
@@ -1030,20 +1041,26 @@ public class ImportController {
 
     /** Shared with the Transactions screen, which calls it after the user teaches a new rule. */
     static int recategorizeUncategorized(SharedState state) {
+        Map<Expense, String> found = categoriesForUncategorized(state);
+        found.forEach((expense, category) -> {
+            TransactionType.recategorize(expense, category);
+            if (!state.getCategories().contains(category)) state.getCategories().add(category);
+        });
+        return found.size();
+    }
+
+    /** What the user's rules, then the built-in merchant list, make of the uncategorised transactions. */
+    static Map<Expense, String> categoriesForUncategorized(SharedState state) {
         CategorizationRules rules = state.getCategorizationRules();
-        int changed = 0;
+        Map<Expense, String> found = new java.util.IdentityHashMap<>();
         for (Expense expense : state.getManager().getExpenses()) {
             if (expense.getRecurringId() != null || expense.isExcluded()) continue;
             if (!TransactionClassifier.UNCATEGORIZED.equals(expense.getCategory())) continue;
-            String cat = rules.categorize(expense.getDescription());
-            if (cat == null && !expense.isIncome()) cat = TransactionClassifier.builtInCategory(expense.getDescription());
-            if (cat != null && !cat.equals(expense.getCategory())) {
-                TransactionType.recategorize(expense, cat);
-                if (!state.getCategories().contains(cat)) state.getCategories().add(cat);
-                changed++;
-            }
+            String category = rules.categorize(expense.getDescription());
+            if (category == null && !expense.isIncome()) category = TransactionClassifier.builtInCategory(expense.getDescription());
+            if (category != null && !category.equals(expense.getCategory())) found.put(expense, category);
         }
-        return changed;
+        return found;
     }
 
     private void saveLearnedRules(ImportReviewDialog dialog) {

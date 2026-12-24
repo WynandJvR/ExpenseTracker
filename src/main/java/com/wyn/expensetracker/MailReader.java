@@ -147,7 +147,7 @@ final class MailReader {
             String name = from.replaceFirst("\\s*<[^<>]*>\\s*$", "").replace("\"", "").trim();
             return new Email(date, name, mail, subject,
                 text.toString().replaceAll("[\\s\\u00a0\\u200b-\\u200f\\u202f\\ufeff]+", " ").trim(), pdfs);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | StackOverflowError e) {
             return null; // one broken email mustn't stop the rest
         }
     }
