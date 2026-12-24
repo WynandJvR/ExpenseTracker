@@ -47,6 +47,10 @@ final class ReceiptMatcher {
     private static final Pattern FROM_SHOP = Pattern.compile(
         "(?i)\\b(?:receipt|invoice|order|purchase|payment)\\b[^\\n]{0,20}?\\b(?:from|to)\\s+(.{2,60}?)(?=\\s+(?:for|of|on|is|has|was)\\b|\\s*[#\\[(:|]|\\s+-|[.!]?$)");
     private static final Pattern COMPANY = Pattern.compile("(?i)[,\\s]+(inc|llc|ltd|limited|pbc|gmbh|\\(?pty\\)?(\\s+ltd)?|cc)\\.?$");
+    /** The part of a shop that sent the email: "Blue Door - Support Dept". */
+    private static final Pattern DEPARTMENT = Pattern.compile("(?i)[\\s|–-]+(support( dept\\.?| team)?|orders|receipts|billing|payments|customer (care|service)|no-?reply)$");
+    /** "Your order from 30 Oct 2026" says when, not where. */
+    private static final Pattern A_DATE = Pattern.compile("(?i)\\b(\\d{1,2}(st|nd|rd|th)?\\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\p{L}*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\p{L}*\\s+\\d{1,2})\\b|\\d{1,4}[/-]\\d{1,2}[/-]\\d{1,4}");
     /** Words that say nothing about which shop it is. */
     private static final Set<String> COMMON = Set.of("receipt", "receipts", "payment", "payments", "invoice", "order", "orders", "online", "store",
         "shop", "team", "billing", "support", "info", "noreply", "reply", "mail", "email", "the", "and", "from", "your", "purchase", "card", "south",
@@ -121,12 +125,14 @@ final class ReceiptMatcher {
     /** "Receipt from Blue Door for R20" names the shop better than the payment company that sent it. */
     static String shopName(MailReader.Email email) {
         Matcher m = FROM_SHOP.matcher(email.subject());
-        String name = m.find() && !words(m.group(1)).isEmpty() ? m.group(1) : email.from();
+        String name = m.find() && !words(m.group(1)).isEmpty() && !A_DATE.matcher(m.group(1)).find() ? m.group(1) : email.from();
         if (name.isBlank()) name = email.address().replaceFirst("^.*@", "");
         String clean = name.trim();
         for (String before = ""; !before.equals(clean); ) {
             before = clean;
             clean = COMPANY.matcher(clean).replaceFirst("").trim();
+            String shorter = DEPARTMENT.matcher(clean).replaceFirst("").trim();
+            if (!words(shorter).isEmpty()) clean = shorter;
         }
         return clean.length() > PayeeNames.MAX_LENGTH ? clean.substring(0, PayeeNames.MAX_LENGTH).trim() : clean;
     }

@@ -201,6 +201,14 @@ class EmailReceiptsTest {
     }
 
     @Test
+    void theShopIsNamedAfterWhoItIsNotADateOrDepartment() throws IOException {
+        Map<String, String> subjects = Map.of("Your receipt from 30 Sept 2026", "Blue Door", "Note about your order from August 17, 2026", "Blue Door", "Receipt from Red Window", "Red Window");
+        for (Map.Entry<String, String> s : subjects.entrySet())
+            assertEquals(s.getValue(), ReceiptMatcher.shopName(read(mail("1 Jun 2026", "Blue Door - Support Dept <a@b.co>", s.getKey(), "R1")).get(0)), s.getKey());
+        assertEquals("Orders", ReceiptMatcher.shopName(read(mail("1 Jun 2026", "Orders <a@b.co>", "Hello", "R1")).get(0)));
+    }
+
+    @Test
     void oneEmailCannotSetTheExchangeRate() throws IOException {
         assertEquals(0, match(mail("1 Jun 2026", "Pixelcloud <a@pixelcloud.io>", "Your receipt", "Total $17.39 Total $20.00 Amount $2.61"), paid(5000, "2026-06-01", "Pixelcloud")).size());
     }
