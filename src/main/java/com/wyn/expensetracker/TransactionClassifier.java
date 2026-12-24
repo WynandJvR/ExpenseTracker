@@ -36,7 +36,7 @@ public final class TransactionClassifier {
 
     private static final List<String> REFUND_PATTERNS = List.of(
         "refund", "reversal", "reversed", "credit voucher", "chargeback", "cashback",
-        "dispute", "fee rebate"
+        "dispute", "fee rebate", "rev-electricity", "rev-airtime"
     );
 
     /** Built-in merchant keywords → category, checked longest keyword first. */
@@ -77,7 +77,7 @@ public final class TransactionClassifier {
             "romans pizza", "ocean basket", "starbucks", "vida e", "mugg & bean", "mugg and bean", "fishaways",
             "pizza", "restaurant", " cafe", "coffee", "bakery", "chicken licken", "hungry lion", "galito",
             "col'cacchio", "rocomamas", "cafeteria", "kafeteria", "bistro", "pizz", "panarottis", "john dory", "news cafe", "tashas");
-        rule("Shopping", "takealot", "takealo*t", "bobshop", "amazon", "shein", "temu", "makro online",
+        rule("Shopping", "takealot", "takealo*t", "bobshop", "bob shop", "yuppiechef", "amazon", "shein", "temu", "makro online",
             "superbalist", "mr price", "mrp ", "pep ", "ackermans", "edgars", "truworths", "h&m", "zara",
             "cotton on", "sportscene", "totalsports", "incredible connection", "evetech", "samsung",
             "istore", "game ", "builders", "leroy merlin", "cashbuild", "bargain books", "exclusive books",
@@ -85,12 +85,12 @@ public final class TransactionClassifier {
             "incredible", "hifi corp", "takealot.com", "wish.com", "markham", "mrpricehome", "mrpriceh", "west pack", "sportsmans", "postnet");
         rule("Fuel", "fuel purchase", "engen", "shell", "sasol", "caltex", "astron", "totalenergies",
             "bp ", "puma energy");
-        rule("Transport", "uber", "bolt", "gautrain", "e-toll", "sanral", "parking", "taxify", "didi", "car wash", "carwash");
+        rule("Transport", "uber", "bolt", "gautrain", "e-toll", "sanral", "parking", "taxify", "didi", "car wash", "carwash", "rtmc");
         rule("Travel", "flysafair", "safair", "airlink", "lift airline", "kulula", "british airways",
             "airbnb", "booking.com", "hotel", "lodge", "guest house", "guesthouse", "emirates", "qatar air");
         rule("Utilities", "prepaid electricity", "electricity prepaid", "electricity", "elektris", "municipal", "munic ",
             "water & lights", "eskom", "city of ", "rates and taxes");
-        rule("Phone & Internet", "airtime", "data bundle", "connect topup", "hybrid subscription fee",
+        rule("Phone & Internet", "airtime", "data bundle", "fnb app prepaid", "connect topup", "hybrid subscription fee",
             "vodacom", "vodashop", "mtn ", "telkom", "cell c", "rain ", "afrihost", "webafrica", "vumatel",
             "openserve", "wifi", "internet", "fibre", "coolideas", "mweb");
         rule("Subscriptions", "netflix", "spotify", "showmax", "dstv", "multichoice", "youtube",

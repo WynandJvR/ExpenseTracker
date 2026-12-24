@@ -94,6 +94,26 @@ class SubscriptionDetectionTest {
     }
 
     @Test
+    void aBillIsRecognisedWhenTheBankDropsOrChangesItsReference() {
+        RecurringExpense rent = new RecurringExpense(5000, "Rent", LocalDate.of(2026, 6, 26),
+            "FNB App Payment To Cottage Abc0101", RecurrenceType.MONTHLY, null);
+        String[] bankText = {"FNB App Payment To Cottage Abc0101", "FNB App Payment To Cottage", "FNB App Payment To Cottage Abc0202", "FNB App Payment To Cottage"};
+        double[] paid = {5000, 5000, 5000, 6500};
+        List<Expense> list = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            LocalDate d = LocalDate.of(2026, 6 + i, 26);
+            list.add(new Expense(5000, "Rent", d, rent.getDescription(), rent.getId() + "|" + d, rent));
+            list.add(imported(paid[i], "Rent", d, bankText[i]));
+        }
+        Expense someoneElse = imported(5000, "Payments", LocalDate.of(2026, 9, 25), "FNB App Payment To Thandi");
+        list.add(someoneElse);
+        SharedState.RecurringCoverage cov = SharedState.computeRecurringCoverage(list, new CurrencyManager());
+        assertEquals(4, cov.coveredRecurringIds.size(), "each month counts once");
+        assertEquals(1, cov.repricedImports.size(), "the increase is a price change, not a second payment");
+        assertFalse(cov.coveringImports.contains(someoneElse));
+    }
+
+    @Test
     void coverageStillPrefersTheCloseAmount() {
         // Two same-name imports near the occurrence: the one at the recurring price is the payment.
         RecurringExpense gym = new RecurringExpense(500, "Health", LocalDate.of(2026, 1, 1),

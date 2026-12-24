@@ -104,6 +104,9 @@ final class SubscriptionFinder {
                 .collect(Collectors.partitioningBy(e -> MerchantNames.isDebitOrder(e.getDescription())));
             for (List<Expense> part : byDebitOrder.values()) {
                 Subscription contract = part.size() == merchant.size() ? null : series(part, until, cm, false);
+                // A new contract's first bill covers part of a month, on another day and for another amount.
+                if (contract == null && part.size() > 2 && MerchantNames.isDebitOrder(part.get(0).getDescription()))
+                    contract = series(part.subList(1, part.size()), until, cm, false);
                 if (contract != null) found.add(contract);
                 else found.addAll(byDescription(part, until, cm));
             }

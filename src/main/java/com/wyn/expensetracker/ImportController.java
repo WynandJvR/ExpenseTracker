@@ -357,7 +357,6 @@ public class ImportController {
         t.start();
     }
 
-    /** Adds every prepared file's transactions as one undoable step, then saves. */
     /** Looks through exported email for receipts of payments that don't have one yet. */
     private void findReceipts(List<File> mail) {
         ExpenseManager managerAtStart = state.getManager();

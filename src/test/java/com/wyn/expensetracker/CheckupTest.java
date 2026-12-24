@@ -48,6 +48,18 @@ class CheckupTest {
     }
 
     @Test
+    void aNewContractIsFoundThoughItsFirstBillIsForPartOfAMonth() {
+        charge(210.55, LocalDate.of(2026, 9, 14), "MAGTAPE DEBIT CELLCO 0411111111 AB123456");
+        charge(399, LocalDate.of(2026, 11, 1), "MAGTAPE DEBIT CELLCO 0422222222 AB123456");
+        charge(399, LocalDate.of(2026, 12, 1), "MAGTAPE DEBIT CELLCO 0433333333 AB123456");
+        List<Subscription> found = find();
+        assertEquals(1, found.size());
+        assertEquals(RecurrenceType.MONTHLY, found.get(0).frequency());
+        assertEquals(399, found.get(0).price());
+        assertEquals(399, found.get(0).firstPrice(), "the part month isn't a lower price");
+    }
+
+    @Test
     void severalPriceRisesAreStillOneSubscription() {
         monthly(159, 5, 30, 20, "NETFLIX.COM");
         monthly(169, 5, 19, 9, "NETFLIX.COM");

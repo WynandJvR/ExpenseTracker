@@ -412,7 +412,7 @@ public class SharedState {
      * Pure one-to-one matching of generated recurring occurrences (spend AND income) to
      * imported transactions of the same kind. A candidate pair needs: the import is not
      * excluded/refund and has the same income flag as the occurrence; the import's
-     * description contains the template description; the dates are within
+     * description names the bill ({@link #pays}); the dates are within
      * {@link #COVERAGE_WINDOW_DAYS} days (across month boundaries); and the base-currency
      * amounts are within 20%. Pairs are chosen by an optimal one-to-one matching: the
      * maximum number of pairs, and among those the smallest total date distance (then
@@ -452,12 +452,10 @@ public class SharedState {
         int nImp = imports.size();
         // Imports sorted by date: each occurrence only scans the imports within the window.
         long[] impDay = new long[nImp];
-        String[] impDesc = new String[nImp];
         double[] impAmt = new double[nImp];
         for (int i = 0; i < nImp; i++) {
             Expense imp = imports.get(i);
             impDay[i] = imp.getDate().toEpochDay();
-            impDesc[i] = imp.getDescription().toLowerCase();
             impAmt[i] = baseAmount(imp, cm);
         }
         // Candidate edges occurrence -> import with cost = days + small amount tie-break.
@@ -467,7 +465,7 @@ public class SharedState {
         for (int i = 0; i < parent.length; i++) parent[i] = i;
         for (int o = 0; o < nOcc; o++) {
             Expense occ = occurrences.get(o);
-            String srcDesc = occ.getSourceRecurringExpense().getDescription().toLowerCase().trim();
+            String bill = occ.getSourceRecurringExpense().getDescription();
             double occAmt = baseAmount(occ, cm);
             long day = occ.getDate().toEpochDay();
             int lo = lowerBound(impDay, day - COVERAGE_WINDOW_DAYS);
@@ -477,7 +475,7 @@ public class SharedState {
             for (int i = lo; i < nImp && impDay[i] <= day + COVERAGE_WINDOW_DAYS; i++) {
                 Expense imp = imports.get(i);
                 if (imp.isIncome() != occ.isIncome()) continue;
-                if (!impDesc[i].contains(srcDesc)) continue;
+                if (!pays(imp.getDescription(), bill)) continue;
                 double diff = Math.abs(impAmt[i] - occAmt);
                 double tol = Math.abs(occAmt) * 0.20;
                 if (diff > tol) continue;
@@ -513,8 +511,7 @@ public class SharedState {
             if (!covered.contains(occ.getRecurringId())) continue;
             for (Expense imp : covering) {
                 if (imp.getDate() != null && Math.abs(imp.getDate().toEpochDay() - occ.getDate().toEpochDay()) <= COVERAGE_WINDOW_DAYS
-                        && imp.getDescription().toLowerCase().contains(
-                            occ.getSourceRecurringExpense().getDescription().toLowerCase().trim())) {
+                        && pays(imp.getDescription(), occ.getSourceRecurringExpense().getDescription())) {
                     paidAs.computeIfAbsent(occ.getSourceRecurringExpense(), k -> new ArrayList<>())
                         .add(imp.getDescription());
                 }
@@ -523,7 +520,7 @@ public class SharedState {
         Map<Expense, Expense> repriced = new IdentityHashMap<>();
         for (Expense occ : occurrences) {
             if (covered.contains(occ.getRecurringId())) continue;
-            String srcDesc = occ.getSourceRecurringExpense().getDescription().toLowerCase().trim();
+            String bill = occ.getSourceRecurringExpense().getDescription();
             double occAmt = Math.abs(baseAmount(occ, cm));
             if (occAmt <= 0) continue;
             long day = occ.getDate().toEpochDay();
@@ -532,7 +529,7 @@ public class SharedState {
                  i < nImp && impDay[i] <= day + REPRICE_WINDOW_DAYS; i++) {
                 Expense imp = imports.get(i);
                 if (covering.contains(imp) || imp.isIncome() != occ.isIncome()) continue;
-                if (!impDesc[i].contains(srcDesc)) continue;
+                if (!pays(imp.getDescription(), bill)) continue;
                 candidates++;
                 double ratio = Math.abs(impAmt[i]) / occAmt;
                 if (ratio >= 0.5 && ratio <= 3) found = i;
@@ -548,6 +545,17 @@ public class SharedState {
             repriced.put(imports.get(found), occ);
         }
         return new RecurringCoverage(covered, covering, repriced);
+    }
+
+    /**
+     * Whether the bank's text names this bill: it contains the bill's own text, or differs only in the
+     * reference ("RENT AB0506" one month, "RENT" the next).
+     */
+    private static boolean pays(String bankText, String bill) {
+        if (bankText.toLowerCase().contains(bill.toLowerCase().trim())) return true;
+        String name = MerchantNames.normalizeDescription(bill);
+        return !name.isEmpty() && name.equals(MerchantNames.normalizeDescription(bankText))
+            && MerchantNames.isDebitOrder(bill) == MerchantNames.isDebitOrder(bankText);
     }
 
     /** First index whose value is >= key (values sorted ascending). */

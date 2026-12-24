@@ -86,6 +86,16 @@ class StatementImportTest {
     }
 
     @Test
+    void aReversedElectricityPurchaseIsARefundNotIncome() {
+        ImportItem item = new ImportItem(150, "Rev-Electricity Pre-Pd 111111,2222222222", LocalDate.of(2026, 1, 5));
+        item.setCredit(true);
+        TransactionClassifier.classify(item, new CategorizationRules());
+        assertTrue(item.isRefund());
+        assertFalse(item.isIncome());
+        assertEquals("Utilities", item.getCategory());
+    }
+
+    @Test
     void userRulesBeatBuiltInsAndLongestKeywordWins() {
         CategorizationRules rules = new CategorizationRules();
         rules.addRule("uber", "Transport");
