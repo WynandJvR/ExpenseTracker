@@ -66,9 +66,10 @@ class HoverAndCategoryDetailTest {
         assertEquals(350, s.month(YearMonth.of(2026, 8)), 0.001);
         assertEquals(650, s.lastTwelve(YearMonth.of(2026, 8)), 0.001);
         assertEquals(325, s.monthlyAverage(YearMonth.of(2026, 8)), 0.001, "two months with spending");
-        assertEquals(600, s.merchants.get("Claude.Ai Subscript")[0], 0.001);
-        assertEquals(2, (int) s.merchants.get("Claude.Ai Subscript")[1]);
-        assertEquals(50, s.merchants.get("Neon.Tech")[0], 0.001);
+        assertEquals(List.of("Claude.Ai Subscript", "Neon.Tech"), s.places.stream().map(CategoryDetailDialog.Place::name).toList());
+        assertEquals(600, s.places.get(0).total(), 0.001);
+        assertEquals(2, s.places.get(0).rows().size());
+        assertEquals(50, s.places.get(1).total(), 0.001);
     }
 
     @Test

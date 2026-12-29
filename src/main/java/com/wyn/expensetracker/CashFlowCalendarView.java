@@ -1,220 +1,144 @@
 package com.wyn.expensetracker;
 
-import javafx.geometry.HPos;
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.*;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
+/** One month as a calendar: what was spent and came in on each day, and the bills still to come. */
 public class CashFlowCalendarView extends VBox {
+    private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH);
+    private static final int MAX_LISTED = 8;
 
     private final SharedState state;
-    private YearMonth displayedMonth;
-    private final Label monthLabel;
-    private final GridPane calendarGrid;
+
+    /** What happened on a day, and what is still expected on it. */
+    record Day(List<Expense> happened, List<Expense> due, double spent, double in, double dueOut, double dueIn) {}
 
     public CashFlowCalendarView(SharedState state) {
         this.state = state;
-        this.displayedMonth = state.getSelectedYearMonth() != null ? state.getSelectedYearMonth() : YearMonth.now();
+        YearMonth month = state.getSelectedYearMonth();
+        Map<Integer, Day> days = days(month);
+        double busiest = days.values().stream().mapToDouble(Day::spent).max().orElse(0);
+        double dueOut = days.values().stream().mapToDouble(Day::dueOut).sum();
 
+        GridPane grid = new GridPane();
+        grid.setHgap(4);
+        grid.setVgap(4);
+        for (DayOfWeek d : DayOfWeek.values()) {
+            ColumnConstraints c = new ColumnConstraints();
+            c.setPercentWidth(100.0 / 7);
+            grid.getColumnConstraints().add(c);
+            Label name = Ui.label(d.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), "cal-weekday");
+            grid.add(name, d.getValue() - 1, 0);
+        }
+        int before = month.atDay(1).getDayOfWeek().getValue() - 1; // Monday first
+        for (int day = 1; day <= month.lengthOfMonth(); day++) {
+            int cell = before + day - 1;
+            grid.add(cell(month.atDay(day), days.get(day), busiest), cell % 7, 1 + cell / 7);
+        }
+
+        Label title = Ui.label(month.format(MONTH), "card-title");
+        Label summary = Ui.label(dueOut > 0.005 ? "Still to come: " + about(dueOut) + " in bills" : "Click a day for its transactions", "muted-text");
+        HBox top = new HBox(8, title, Ui.spacer(), summary);
+        top.setAlignment(Pos.CENTER_LEFT);
         setSpacing(12);
-        setPadding(new Insets(8));
-
-        // Navigation
-        Button prevBtn = new Button("\u25C0");
-        prevBtn.getStyleClass().add("nav-arrow");
-        prevBtn.setOnAction(e -> { displayedMonth = displayedMonth.minusMonths(1); rebuild(); });
-
-        Button nextBtn = new Button("\u25B6");
-        nextBtn.getStyleClass().add("nav-arrow");
-        nextBtn.setOnAction(e -> { displayedMonth = displayedMonth.plusMonths(1); rebuild(); });
-
-        monthLabel = new Label();
-        monthLabel.getStyleClass().add("cal-month-label");
-
-        Button todayBtn = new Button("Today");
-        todayBtn.getStyleClass().add("today-button");
-        todayBtn.setOnAction(e -> { displayedMonth = YearMonth.now(); rebuild(); });
-
-        Region spacerLeft = new Region();
-        Region spacerRight = new Region();
-        HBox.setHgrow(spacerLeft, Priority.ALWAYS);
-        HBox.setHgrow(spacerRight, Priority.ALWAYS);
-
-        HBox nav = new HBox(8, prevBtn, spacerLeft, monthLabel, todayBtn, spacerRight, nextBtn);
-        nav.setAlignment(Pos.CENTER);
-
-        // Calendar grid
-        calendarGrid = new GridPane();
-        calendarGrid.setHgap(2);
-        calendarGrid.setVgap(2);
-        for (int i = 0; i < 7; i++) {
-            ColumnConstraints cc = new ColumnConstraints();
-            cc.setPercentWidth(100.0 / 7);
-            cc.setHalignment(HPos.CENTER);
-            calendarGrid.getColumnConstraints().add(cc);
-        }
-
-        getChildren().addAll(nav, calendarGrid);
-        rebuild();
+        getStyleClass().add("card");
+        getChildren().addAll(top, grid);
     }
 
-    public void rebuild() {
-        monthLabel.setText(displayedMonth.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-            + " " + displayedMonth.getYear());
-        calendarGrid.getChildren().clear();
-
-        // Day-of-week headers
-        String[] dayNames = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
-        for (int i = 0; i < 7; i++) {
-            Label header = new Label(dayNames[i]);
-            header.getStyleClass().add("cal-weekday");
-            header.setAlignment(Pos.CENTER);
-            header.setMaxWidth(Double.MAX_VALUE);
-            calendarGrid.add(header, i, 0);
+    /** By day of the month. Past days are what the transactions say; bills are only listed from where those end. */
+    Map<Integer, Day> days(YearMonth month) {
+        LocalDate today = LocalDate.now(), known = state.knownUntil();
+        Map<Integer, List<Expense>> happened = new HashMap<>(), due = new HashMap<>();
+        for (Expense e : state.expensesInMonth(month)) {
+            if (e.isExcluded() || state.isPaidByImport(e)) continue;
+            boolean planned = e.getRecurringId() != null && e.getDate().isAfter(today);
+            if (!planned) happened.computeIfAbsent(e.getDate().getDayOfMonth(), k -> new ArrayList<>()).add(e);
         }
-
-        // Compute recurring expenses/income per day
-        Map<LocalDate, List<Expense>> recurringByDay = computeRecurringForMonth();
-        double startingBalance = computeStartingBalance(recurringByDay);
-
-        LocalDate firstDay = displayedMonth.atDay(1);
-        int startCol = firstDay.getDayOfWeek().getValue() - 1; // Mon=0
-        int daysInMonth = displayedMonth.lengthOfMonth();
-
-        double runningBalance = startingBalance;
-        int row = 1;
-        int col = startCol;
-
-        for (int day = 1; day <= daysInMonth; day++) {
-            LocalDate date = displayedMonth.atDay(day);
-            List<Expense> dayRecurring = recurringByDay.getOrDefault(date, Collections.emptyList());
-
-            for (Expense r : dayRecurring) {
-                runningBalance += signedFlow(r);
-            }
-
-            VBox cell = createDayCell(day, dayRecurring, runningBalance, date.equals(LocalDate.now()));
-
-            calendarGrid.add(cell, col, row);
-            col++;
-            if (col > 6) { col = 0; row++; }
+        LocalDate from = month.atDay(1).isAfter(today) ? month.atDay(1) : today.plusDays(1), to = month.atEndOfMonth();
+        List<Expense> coming = new ArrayList<>();
+        if (!from.isAfter(to)) {
+            coming.addAll(state.upcomingBills(from, to));
+            for (Expense e : state.getManager().getUpcomingRecurring(from, to)) if (SharedState.isIncomeItem(e)) coming.add(e);
         }
+        // Between the newest statement and today: bills nobody has seen paid yet.
+        LocalDate gap = month.atDay(1).isAfter(known) ? month.atDay(1) : known.plusDays(1), end = to.isAfter(today) ? today : to;
+        if (!gap.isAfter(end)) coming.addAll(state.foundBills(gap, end));
+        for (Expense e : coming) due.computeIfAbsent(e.getDate().getDayOfMonth(), k -> new ArrayList<>()).add(e);
+
+        Map<Integer, Day> days = new HashMap<>();
+        for (int d = 1; d <= month.lengthOfMonth(); d++) {
+            List<Expense> was = happened.getOrDefault(d, List.of()), will = due.getOrDefault(d, List.of());
+            if (was.isEmpty() && will.isEmpty()) continue;
+            days.put(d, new Day(was, will, was.stream().mapToDouble(state::spendContribution).sum(), income(was),
+                will.stream().filter(e -> !SharedState.isIncomeItem(e)).mapToDouble(state::toBase).sum(), income(will)));
+        }
+        return days;
     }
 
-    /**
-     * Cash effect of one scheduled occurrence in base currency: income and refunds are
-     * inflows, spend is an outflow, excluded items (own-account transfers) are neutral.
-     */
-    private double signedFlow(Expense r) {
-        if (r.isExcluded()) return 0;
-        double baseAmt = state.toBase(r);
-        if (r.isRefund() || SharedState.isIncomeItem(r)) return baseAmt;
-        return -baseAmt;
+    private double income(List<Expense> items) {
+        return items.stream().filter(SharedState::isIncomeItem).mapToDouble(state::toBase).sum();
     }
 
-    private VBox createDayCell(int day, List<Expense> recurring, double balance, boolean isToday) {
-        VBox cell = new VBox(2);
-        cell.setPadding(new Insets(4));
-        cell.setMinHeight(70);
-        cell.setAlignment(Pos.TOP_CENTER);
-
+    private VBox cell(LocalDate date, Day day, double busiest) {
+        VBox cell = new VBox(2, Ui.label(String.valueOf(date.getDayOfMonth()), "cal-day-number"));
         cell.getStyleClass().add("cal-day");
-        if (balance < 0) cell.getStyleClass().add("cal-negative");
-        if (isToday) cell.getStyleClass().add("cal-today");
+        if (date.equals(LocalDate.now())) cell.getStyleClass().add("cal-today");
+        if (day == null) return cell;
 
-        Label dayLabel = new Label(String.valueOf(day));
-        dayLabel.getStyleClass().add("cal-day-number");
-
-        cell.getChildren().add(dayLabel);
-
-        // Show dots for recurring items
-        if (!recurring.isEmpty()) {
-            HBox dots = new HBox(3);
-            dots.setAlignment(Pos.CENTER);
-            int shown = 0;
-            StringBuilder tooltipText = new StringBuilder();
-            for (Expense r : recurring) {
-                boolean inflow = signedFlow(r) > 0;
-                if (shown < 3) {
-                    Label dot = new Label("\u25CF");
-                    dot.getStyleClass().addAll("cal-dot", inflow ? "cal-dot-in" : "cal-dot-out");
-                    dots.getChildren().add(dot);
-                }
-                shown++;
-                tooltipText.append(inflow ? "+" : "-")
-                    .append(UIUtils.fmt(state.toBase(r), state.getCurrencySymbol()))
-                    .append(" ").append(state.title(r))
-                    .append("\n");
-            }
-            if (shown > 3) {
-                Label more = new Label("+" + (shown - 3));
-                more.getStyleClass().add("cal-more");
-                dots.getChildren().add(more);
-            }
-            cell.getChildren().add(dots);
-            HoverTip.install(cell, tooltipText.toString().trim());
+        if (day.spent() >= 0.5) {
+            cell.getChildren().add(amount(about(day.spent()), "cal-out"));
+            // The more was spent, the stronger the colour.
+            double strength = busiest <= 0 ? 0 : 0.06 + 0.34 * Math.sqrt(day.spent() / busiest);
+            cell.setStyle(String.format(Locale.ROOT, "-fx-background-color: rgba(217, 89, 38, %.2f);", strength));
+        } else if (day.spent() <= -0.5) {
+            cell.getChildren().add(amount("+" + about(-day.spent()), "cal-in"));
         }
+        if (day.in() >= 0.5) cell.getChildren().add(amount("+" + about(day.in()), "cal-in"));
+        if (day.dueOut() >= 0.5) cell.getChildren().add(amount("Due " + about(day.dueOut()), "cal-due"));
+        if (day.dueIn() >= 0.5) cell.getChildren().add(amount("Expected +" + about(day.dueIn()), "cal-due"));
 
-        // Balance label
-        String balText = (balance < 0 ? "-" : "") + UIUtils.fmt(Math.abs(balance), state.getCurrencySymbol());
-        Label balLabel = new Label(balText);
-        balLabel.getStyleClass().add("cal-balance");
-        if (balance < 0) balLabel.getStyleClass().add("cal-balance-negative");
-        cell.getChildren().add(balLabel);
-
+        HoverTip.install(cell, describe(date, day));
+        if (!day.happened().isEmpty()) Ui.clickable(cell, () -> DrillDownDialog.show(state, date.format(DAY), day.happened()));
         return cell;
     }
 
-    /**
-     * Scheduled recurring occurrences in the displayed month, grouped by day. Uses the
-     * manager's projection so skip/edit overrides and day-of-month clamping (e.g. the
-     * 31st in February) match the rest of the app. Excluded series are dropped.
-     */
-    private Map<LocalDate, List<Expense>> computeRecurringForMonth() {
-        Map<LocalDate, List<Expense>> result = new HashMap<>();
-        if (state.getManager() == null) return result;
-        for (Expense e : state.getManager().getUpcomingRecurring(
-                displayedMonth.atDay(1), displayedMonth.atEndOfMonth())) {
-            if (e.isExcluded()) continue;
-            result.computeIfAbsent(e.getDate(), k -> new ArrayList<>()).add(e);
-        }
-        return result;
+    private String describe(LocalDate date, Day day) {
+        List<Expense> all = new ArrayList<>(day.happened());
+        all.sort(Comparator.comparingDouble(state::toBase).reversed());
+        List<String> lines = new ArrayList<>(List.of(date.format(DAY)));
+        for (Expense e : all.subList(0, Math.min(MAX_LISTED, all.size()))) lines.add(line(e, ""));
+        if (all.size() > MAX_LISTED) lines.add("and " + (all.size() - MAX_LISTED) + " more");
+        for (Expense e : day.due()) lines.add(line(e, "Due: "));
+        return String.join("\n", lines);
     }
 
-    /**
-     * Opening balance for the month: the month's income (single app-wide figure) less the
-     * part that arrives as scheduled recurring income on specific days (added in the grid,
-     * so it is not counted twice), less net one-time spend already recorded this month.
-     * Imports that stand in for a recurring occurrence are skipped, as that occurrence is
-     * already shown on its day.
-     */
-    private double computeStartingBalance(Map<LocalDate, List<Expense>> recurringByDay) {
-        double income = state.incomeForMonth(displayedMonth);
-        double scheduledIncome = recurringByDay.values().stream()
-            .flatMap(List::stream)
-            .filter(SharedState::isIncomeItem)
-            .mapToDouble(state::toBase)
-            .sum();
-        double openingIncome = Math.max(0, income - scheduledIncome);
-
-        List<Expense> oneTime = new ArrayList<>();
-        for (Expense e : state.getExpenseList()) {
-            if (e.getRecurringId() == null && YearMonth.from(e.getDate()).equals(displayedMonth)
-                    && !state.coversRecurring(e)) {
-                oneTime.add(e);
-            }
-        }
-        double oneTimeNet = state.netSpend(oneTime);
-
-        return openingIncome - oneTimeNet;
+    private String line(Expense e, String before) {
+        return before + state.title(e) + "  " + (e.isRefund() || SharedState.isIncomeItem(e) ? "+" : "") + UIUtils.fmt(state.toBase(e), state.getCurrencySymbol());
     }
+
+    private static Label amount(String text, String style) {
+        Label l = Ui.label(text, "cal-amount", style);
+        l.setMinWidth(Region.USE_PREF_SIZE);
+        return l;
+    }
+
+    private String about(double amount) { return UIUtils.fmt(Math.rint(amount), state.getCurrencySymbol()).replaceFirst("[.,]00$", ""); }
 }
-

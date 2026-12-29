@@ -16,120 +16,85 @@
         <HBox spacing="10" alignment="CENTER_LEFT">
             <VBox spacing="4" HBox.hgrow="ALWAYS">
                 <Label text="Analytics" styleClass="view-title"/>
-                <Label text="Where your money goes over time. Click a bar or slice to see the transactions behind it."
-                       styleClass="view-subtitle" wrapText="true"/>
+                <Label fx:id="periodLabel" styleClass="view-subtitle" wrapText="true"/>
             </VBox>
-            <Label text="View by" styleClass="form-label"/>
-            <ComboBox fx:id="chartPeriodCombo" styleClass="combo-box"/>
         </HBox>
 
         <TabPane fx:id="analyticsTabPane" styleClass="analytics-tab-pane" tabClosingPolicy="UNAVAILABLE">
             <tabs>
-                <!-- Overview Tab -->
-                <Tab text="Overview">
+                <Tab text="Spending">
                     <VBox spacing="16">
                         <padding><Insets top="8"/></padding>
                         <VBox styleClass="card" spacing="4">
-                            <PieChart fx:id="categoryChart" title="Expenses by Category" legendVisible="false" prefHeight="320" styleClass="chart"/>
-                        </VBox>
-                        <VBox styleClass="card" spacing="4">
-                            <StackedBarChart fx:id="monthlyTrendChart" title="Monthly Trend" legendVisible="false" prefHeight="360"
+                            <Label text="Spending by month" styleClass="card-title"/>
+                            <Label fx:id="monthlyTrendSubtitle" styleClass="chart-subtitle" wrapText="true"/>
+                            <StackedBarChart fx:id="monthlyTrendChart" legendVisible="false" animated="false" prefHeight="320"
                                              styleClass="chart" categoryGap="18">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
                             </StackedBarChart>
-                            <FlowPane fx:id="trendChartLegend" hgap="16" vgap="6" alignment="CENTER" styleClass="custom-chart-legend">
-                                <padding><Insets top="2" right="8" bottom="2" left="8"/></padding>
-                            </FlowPane>
-                            <Label text="Top 7 categories for the period; the rest are grouped as Other."
-                                   styleClass="faint-text" maxWidth="Infinity" alignment="CENTER"/>
+                            <FlowPane fx:id="trendChartLegend" hgap="16" vgap="6" alignment="CENTER" styleClass="custom-chart-legend"/>
+                        </VBox>
+                        <VBox styleClass="card" spacing="4">
+                            <Label text="What each category cost" styleClass="card-title"/>
+                            <Label fx:id="categoryGridSubtitle" styleClass="chart-subtitle" wrapText="true"/>
+                            <GridPane fx:id="categoryGrid" styleClass="amount-grid"/>
+                        </VBox>
+                        <VBox styleClass="card" spacing="4">
+                            <Label text="How the month adds up" styleClass="card-title"/>
+                            <Label fx:id="cumulativeSubtitle" styleClass="chart-subtitle"/>
+                            <LineChart fx:id="cumulativeSpendingChart" legendVisible="true" animated="false" prefHeight="280"
+                                       createSymbols="false" styleClass="cumulative-chart">
+                                <xAxis><NumberAxis minorTickVisible="false"/></xAxis>
+                                <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
+                            </LineChart>
                         </VBox>
                     </VBox>
                 </Tab>
 
-                <!-- Income &amp; Budget Tab -->
-                <Tab text="Income &amp; Budget">
+                <Tab text="Income and budget">
                     <VBox spacing="16">
                         <padding><Insets top="8"/></padding>
                         <VBox styleClass="card" spacing="4">
-                            <BarChart fx:id="incomeVsExpensesChart" title="Income vs Expenses" legendVisible="true" prefHeight="320"
+                            <Label text="Money in and out" styleClass="card-title"/>
+                            <BarChart fx:id="incomeVsExpensesChart" legendVisible="true" animated="false" prefHeight="300"
                                       styleClass="trend-chart" categoryGap="18" barGap="2">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
                             </BarChart>
                         </VBox>
-                        <VBox styleClass="card" spacing="4">
+                        <VBox fx:id="budgetCard" styleClass="card" spacing="4">
+                            <Label text="Budget against what you spent" styleClass="card-title"/>
                             <Label fx:id="budgetVsActualSubtitle" styleClass="chart-subtitle"/>
-                            <StackPane>
-                                <BarChart fx:id="budgetVsActualChart" title="Budget vs Actual" legendVisible="true" prefHeight="320"
-                                          styleClass="budget-chart" barGap="2">
-                                    <xAxis><CategoryAxis/></xAxis>
-                                    <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
-                                </BarChart>
-                                <VBox fx:id="budgetEmptyOverlay" alignment="CENTER" spacing="8" visible="false" managed="false" mouseTransparent="true">
-                                    <padding><Insets top="28" bottom="28"/></padding>
-                                    <Label text="Budget vs Actual" styleClass="card-title"/>
-                                    <Label text="No budgets set" styleClass="chart-empty-title"/>
-                                    <Label text="Set them with “Budgets and income” on the Overview." styleClass="chart-empty-hint"/>
-                                </VBox>
-                            </StackPane>
-                        </VBox>
-                    </VBox>
-                </Tab>
-
-                <!-- Spending Trends Tab -->
-                <Tab text="Spending Trends">
-                    <VBox spacing="16">
-                        <padding><Insets top="8"/></padding>
-                        <VBox styleClass="card" spacing="4">
-                            <Label fx:id="cumulativeSubtitle" styleClass="chart-subtitle"/>
-                            <LineChart fx:id="cumulativeSpendingChart" title="Cumulative Spending" legendVisible="true" prefHeight="320"
-                                       createSymbols="false" styleClass="cumulative-chart">
-                                <xAxis><NumberAxis label="Day of Month" minorTickVisible="false"/></xAxis>
-                                <yAxis><NumberAxis label="Amount" minorTickVisible="false"/></yAxis>
-                            </LineChart>
-                        </VBox>
-                        <VBox styleClass="card" spacing="4">
-                            <StackedAreaChart fx:id="categoryTrendChart" title="Category Trends" legendVisible="false" prefHeight="320"
-                                              createSymbols="false" styleClass="chart">
+                            <BarChart fx:id="budgetVsActualChart" legendVisible="true" animated="false" prefHeight="300"
+                                      styleClass="budget-chart" categoryGap="60" barGap="2">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
-                            </StackedAreaChart>
-                            <FlowPane fx:id="categoryTrendLegend" hgap="16" vgap="6" alignment="CENTER" styleClass="custom-chart-legend">
-                                <padding><Insets top="2" right="8" bottom="2" left="8"/></padding>
-                            </FlowPane>
+                            </BarChart>
                         </VBox>
-                    </VBox>
-                </Tab>
-
-                <!-- Comparisons Tab -->
-                <Tab text="Comparisons">
-                    <VBox spacing="16">
-                        <padding><Insets top="8"/></padding>
-                        <VBox styleClass="card" spacing="4">
-                            <LineChart fx:id="yearOverYearChart" title="Year-over-Year" legendVisible="true" prefHeight="320"
+                        <VBox fx:id="yearCard" styleClass="card" spacing="4">
+                            <Label fx:id="yearTitle" styleClass="card-title"/>
+                            <LineChart fx:id="yearOverYearChart" legendVisible="true" animated="false" prefHeight="300"
                                        createSymbols="true" styleClass="yoy-chart">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
                             </LineChart>
                         </VBox>
-                        <VBox styleClass="card" spacing="4">
-                            <PieChart fx:id="recurringVsOneTimeChart" title="Recurring vs One-Time" legendVisible="true" prefHeight="320"
-                                      styleClass="split-pie"/>
-                        </VBox>
                     </VBox>
                 </Tab>
 
-                <!-- Projections Tab -->
-                <Tab text="Projections" fx:id="projectionsTab">
+                <!-- Forecast -->
+                <Tab text="Forecast" fx:id="projectionsTab">
                     <VBox spacing="16" fx:id="projectionsContent">
                         <padding><Insets top="8"/></padding>
 
                         <VBox spacing="4" styleClass="projection-header">
                             <Label fx:id="projPeriodLabel" text="" styleClass="projection-period-label"/>
-                            <Label fx:id="projMethodLabel" text="" styleClass="projection-method-label" wrapText="true"/>
+                            <Label fx:id="projMethodLabel" text="" styleClass="projection-method-label" wrapText="true" minHeight="-Infinity"/>
                         </VBox>
 
+                        <Label fx:id="projNoDataLabel" text="" styleClass="chart-subtitle" wrapText="true" minHeight="-Infinity" managed="false" visible="false"/>
+                        <VBox fx:id="projForecastBox" spacing="16">
                         <GridPane hgap="14" vgap="14">
                             <columnConstraints>
                                 <ColumnConstraints percentWidth="25" hgrow="ALWAYS"/>
@@ -138,63 +103,84 @@
                                 <ColumnConstraints percentWidth="25" hgrow="ALWAYS"/>
                             </columnConstraints>
                             <VBox styleClass="kpi-card" GridPane.columnIndex="0" spacing="4">
-                                <Label text="Projected spending" styleClass="kpi-label"/>
-                                <Label fx:id="projExpenses" text="—" styleClass="kpi-value"/>
-                                <Label fx:id="projExpensesSubtitle" text="" styleClass="kpi-sub"/>
+                                <Label fx:id="projThisMonthTitle" styleClass="kpi-label"/>
+                                <Label fx:id="projThisMonth" text="—" styleClass="kpi-value"/>
+                                <Label fx:id="projThisMonthSubtitle" text="" styleClass="kpi-sub" wrapText="true" minHeight="-Infinity"/>
                             </VBox>
                             <VBox styleClass="kpi-card" GridPane.columnIndex="1" spacing="4">
-                                <Label text="Projected income" styleClass="kpi-label"/>
-                                <Label fx:id="projIncome" text="—" styleClass="kpi-value"/>
-                                <Label fx:id="projIncomeSubtitle" text="" styleClass="kpi-sub"/>
+                                <Label fx:id="projExpensesTitle" styleClass="kpi-label"/>
+                                <Label fx:id="projExpenses" text="—" styleClass="kpi-value"/>
+                                <Label fx:id="projExpensesSubtitle" text="" styleClass="kpi-sub" wrapText="true" minHeight="-Infinity"/>
                             </VBox>
                             <VBox styleClass="kpi-card" GridPane.columnIndex="2" spacing="4">
-                                <Label text="Net savings" styleClass="kpi-label"/>
-                                <Label fx:id="projNetSavings" text="—" styleClass="kpi-value"/>
-                                <Label fx:id="projNetSavingsSubtitle" text="" styleClass="kpi-sub"/>
+                                <Label fx:id="projIncomeTitle" styleClass="kpi-label"/>
+                                <Label fx:id="projIncome" text="—" styleClass="kpi-value"/>
+                                <Label fx:id="projIncomeSubtitle" text="" styleClass="kpi-sub" wrapText="true" minHeight="-Infinity"/>
                             </VBox>
                             <VBox styleClass="kpi-card" GridPane.columnIndex="3" spacing="4">
-                                <Label text="6-month savings" styleClass="kpi-label"/>
+                                <Label text="Left over in 6 months" styleClass="kpi-label"/>
                                 <Label fx:id="projCumulativeSavings" text="—" styleClass="kpi-value"/>
-                                <Label text="If the projection holds" styleClass="kpi-sub"/>
+                                <Label fx:id="projCumulativeSubtitle" text="" styleClass="kpi-sub" wrapText="true" minHeight="-Infinity"/>
                             </VBox>
                         </GridPane>
 
-                        <Label fx:id="projTrendIndicator" text="" styleClass="projection-trend-label"/>
-                        <Label fx:id="projNoDataLabel" text="" styleClass="chart-subtitle" managed="false" visible="false"/>
-
                         <VBox styleClass="card" spacing="4">
-                            <LineChart fx:id="projOutlookChart" title="6-Month Financial Outlook" legendVisible="true" prefHeight="300"
+                            <Label text="Income and spending, past and forecast" styleClass="card-title"/>
+                            <LineChart fx:id="projOutlookChart" legendVisible="true" prefHeight="300"
                                        createSymbols="true" styleClass="outlook-chart">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
                             </LineChart>
                         </VBox>
 
-                        <VBox styleClass="card" spacing="4">
-                            <AreaChart fx:id="projBalanceChart" title="Balance Trajectory" legendVisible="true" prefHeight="300"
+                        <VBox styleClass="card" spacing="10">
+                            <Label fx:id="projMakeupTitle" styleClass="card-title"/>
+                            <VBox fx:id="projMakeupBox" spacing="12"/>
+                        </VBox>
+
+                        <VBox fx:id="projChangesCard" styleClass="card" spacing="4">
+                            <Label text="What has changed" styleClass="card-title"/>
+                            <Label text="The last 3 full months against the 3 before them" styleClass="chart-subtitle"/>
+                            <VBox fx:id="projChangesBox"/>
+                        </VBox>
+
+                        <VBox fx:id="projPastCard" styleClass="card" spacing="4">
+                            <Label text="How good these forecasts are" styleClass="card-title"/>
+                            <Label fx:id="projPastLabel" styleClass="chart-subtitle" wrapText="true" minHeight="-Infinity"/>
+                            <LineChart fx:id="projPastChart" legendVisible="true" prefHeight="280"
+                                       createSymbols="true" styleClass="outlook-chart">
+                                <xAxis><CategoryAxis/></xAxis>
+                                <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
+                            </LineChart>
+                        </VBox>
+
+                        <VBox fx:id="projBalanceCard" styleClass="card" spacing="4">
+                            <Label text="What's left over, added up" styleClass="card-title"/>
+                            <AreaChart fx:id="projBalanceChart" legendVisible="true" prefHeight="300"
                                        createSymbols="false" styleClass="projection-area-chart">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
                             </AreaChart>
+                            <Label text="Income less spending from next month on. This isn't your bank balance, which also changes when you move money between accounts."
+                                   styleClass="chart-subtitle" wrapText="true" minHeight="-Infinity"/>
                         </VBox>
 
                         <VBox styleClass="card" spacing="4">
-                            <StackedBarChart fx:id="projCategoryChart" title="Projected Category Breakdown" legendVisible="true" prefHeight="300"
+                            <Label text="Next month by category" styleClass="card-title"/>
+                            <StackedBarChart fx:id="projCategoryChart" legendVisible="true" prefHeight="300"
                                              styleClass="proj-category-chart" categoryGap="18">
                                 <xAxis><CategoryAxis/></xAxis>
                                 <yAxis><NumberAxis minorTickVisible="false"/></yAxis>
                             </StackedBarChart>
                         </VBox>
+                        </VBox>
                     </VBox>
                 </Tab>
 
-                <!-- Cash Flow Calendar Tab -->
-                <Tab text="Cash Flow" fx:id="cashFlowTab">
-                    <ScrollPane fitToWidth="true" styleClass="scroll-pane">
-                        <VBox fx:id="cashFlowContent" spacing="10">
-                            <padding><Insets top="8"/></padding>
-                        </VBox>
-                    </ScrollPane>
+                <Tab text="Calendar" fx:id="cashFlowTab">
+                    <VBox fx:id="cashFlowContent">
+                        <padding><Insets top="8"/></padding>
+                    </VBox>
                 </Tab>
             </tabs>
         </TabPane>

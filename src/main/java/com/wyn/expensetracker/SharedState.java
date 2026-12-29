@@ -45,9 +45,8 @@ public class SharedState {
     private final StringProperty currencySymbol = new SimpleStringProperty("R");
     private final DoubleProperty recurringIncome = new SimpleDoubleProperty(0.0);
 
-    /** The month every period-based screen shows. */
-    private final ObjectProperty<YearMonth> period = new SimpleObjectProperty<>(YearMonth.now());
-    private final StringProperty chartPeriod = new SimpleStringProperty("Last 12 Months");
+    /** The dates that Overview, Transactions and Analytics all show. */
+    private final ObjectProperty<Period> period = new SimpleObjectProperty<>(Period.of(YearMonth.now()));
 
     // State flags
     private boolean projectionsNeedUpdate = true;
@@ -103,7 +102,6 @@ public class SharedState {
     /** Imported statements (periods, balances) for the active profile; set by the Import screen. */
     public ImportRegistry getImportRegistry() { return importRegistry; }
     public void setImportRegistry(ImportRegistry registry) { this.importRegistry = registry; }
-    public ProjectionEngine getProjectionEngine() { return projectionEngine; }
 
     // --- Collections ---
 
@@ -129,7 +127,7 @@ public class SharedState {
     /** The bank's description made readable, or just what the user typed. */
     static String usualName(Expense e) {
         String text = e.getDescription() == null ? "" : e.getDescription();
-        return e.getImportId() != null || MerchantNames.isBankText(text) ? MerchantNames.readable(text) : text;
+        return e.getImportId() != null || MerchantNames.isBankText(text) ? MerchantNames.withoutCapitals(MerchantNames.readable(text)) : text;
     }
 
     /** As {@link #shownName}, or the category when there's no description at all. */
@@ -161,13 +159,72 @@ public class SharedState {
 
     // --- Period selection ---
 
-    public ObjectProperty<YearMonth> periodProperty() { return period; }
-    public YearMonth getSelectedYearMonth() { return period.get(); }
-    public void setSelectedYearMonth(YearMonth ym) { if (ym != null) period.set(ym); }
+    ObjectProperty<Period> periodProperty() { return period; }
+    Period getPeriod() { return period.get(); }
+    void setPeriod(Period p) { period.set(p); }
 
-    public StringProperty chartPeriodProperty() { return chartPeriod; }
-    public String getChartPeriod() { return chartPeriod.get(); }
-    public void setChartPeriod(String period) { chartPeriod.set(period); }
+    /** The month on show, or the last one of a longer period. */
+    public YearMonth getSelectedYearMonth() { return period.get().lastMonth(YearMonth.now()); }
+    public void setSelectedYearMonth(YearMonth ym) { if (ym != null) period.set(Period.of(ym)); }
+
+    /**
+     * Everything in the period. A single month can be one still to come; anything longer stops at the end of
+     * this month, so that a year is always the sum of its months.
+     */
+    List<Expense> itemsIn(Period p) {
+        if (p.month() != null) return monthItemsWithProjection(p.month());
+        LocalDate end = YearMonth.now().atEndOfMonth();
+        return expenseList.stream().filter(e -> p.contains(e.getDate()) && !e.getDate().isAfter(end)).collect(Collectors.toList());
+    }
+
+    /** Income in the period: each whole month as that month shows it, and what came in on the other days. */
+    double incomeIn(Period p) {
+        if (p.month() != null) return incomeForMonth(p.month());
+        double total = 0;
+        for (YearMonth ym : monthsCounted()) if (p.contains(ym)) total += incomeForMonth(ym);
+        LocalDate end = YearMonth.now().atEndOfMonth();
+        for (Expense e : expenseList) {
+            if (!isIncomeItem(e) || !p.contains(e.getDate()) || e.getDate().isAfter(end) || p.contains(YearMonth.from(e.getDate()))) continue;
+            if (!isPaidByImport(e)) total += toBase(e);
+        }
+        return total;
+    }
+
+    /** Months up to this one that have a real transaction, not only planned ones. Oldest first. */
+    SortedSet<YearMonth> monthsWithTransactions() {
+        SortedSet<YearMonth> months = new TreeSet<>();
+        YearMonth now = YearMonth.now();
+        for (Expense e : expenseList) {
+            YearMonth ym = YearMonth.from(e.getDate());
+            if (e.getRecurringId() == null && !ym.isAfter(now)) months.add(ym);
+        }
+        return months;
+    }
+
+    /** Months up to this one with anything that is part of a total, planned payments included. Oldest first. */
+    SortedSet<YearMonth> monthsCounted() {
+        SortedSet<YearMonth> months = monthsWithTransactions();
+        YearMonth now = YearMonth.now();
+        for (Expense e : expenseList) {
+            YearMonth ym = YearMonth.from(e.getDate());
+            if (e.getRecurringId() != null && !ym.isAfter(now) && !e.isExcluded() && !isPaidByImport(e)) months.add(ym);
+        }
+        return months;
+    }
+
+    /** The months in the period to average over: those with transactions, without one that is still going on. */
+    List<YearMonth> fullMonths(Period p) {
+        SortedSet<YearMonth> known = monthsWithTransactions();
+        if (known.isEmpty()) return List.of();
+        YearMonth first = known.first();
+        // The first statement seldom starts on the 1st, and part of a month would pull the average down.
+        boolean whole = expenseList.stream().anyMatch(e -> e.getRecurringId() == null && Period.of(first).contains(e.getDate()) && e.getDate().getDayOfMonth() <= 3);
+        LocalDate until = knownUntil();
+        return known.stream().filter(m -> p.contains(m) && !m.atEndOfMonth().isAfter(until) && (whole || !m.equals(first))).toList();
+    }
+
+    /** A planned payment that the bank statement shows too: the same money, so only one of them should be listed. */
+    boolean isPaidByImport(Expense e) { return shouldExcludeRecurring(e, null); }
 
     // --- State flags ---
 
@@ -250,6 +307,7 @@ public class SharedState {
         load("debts", () -> {
             debts.setAll(storage.loadDebts());
             debtPayments.setAll(storage.loadDebtPayments());
+            syncLoans();
         });
         setRecurringIncome(storage.loadRecurringIncome());
     }
@@ -293,6 +351,25 @@ public class SharedState {
 
     public void syncExpenseList() {
         expenseList.setAll(manager.getExpenses());
+        syncLoans();
+    }
+
+    /** Loans made from transactions follow them: more borrowed, an amount corrected, or a change undone. */
+    private void syncLoans() {
+        for (Debt debt : debts) {
+            if (!debt.isFromTransactions()) continue;
+            double borrowed = 0;
+            java.time.LocalDate since = null;
+            for (Expense e : expenseList) {
+                if (!debt.getId().equals(e.getDebtId()) || !Loans.cameIn(e)) continue;
+                borrowed += toBase(e);
+                if (since == null || e.getDate().isBefore(since)) since = e.getDate();
+            }
+            if (since == null) continue; // its statement was removed: what was known still stands
+            double rate = currencyManager.getRate(debt.getCurrency());
+            debt.setPrincipal(Amounts.round2(rate > 0 ? borrowed / rate : borrowed));
+            debt.setStartDate(since);
+        }
     }
 
     public void syncRecurringList() {
@@ -765,120 +842,47 @@ public class SharedState {
         return 0;
     }
 
-    // ---------------- Clamping rule (single source of truth) ----------------
-    // Net spend is clamped at the MONTH x CATEGORY cell: a category's net spend in a
-    // month is max(0, spend - refunds). Every total (per category over a period, per
-    // month, grand total) is the sum of those clamped cells.
+    // ---------------- Net spend (single source of truth) ----------------
+    // What went out minus what came back, on the day it did. A category can go below zero, when
+    // something is returned a month after it was bought: were that cut off at zero, the money
+    // that came back would be missing from the totals. Every total is the sum of these cells.
 
-    /**
-     * Clamped net spend cells: month -> category -> max(0, sum of contributions).
-     * Cells that clamp to zero are omitted.
-     */
-    public static Map<YearMonth, Map<String, Double>> clampedSpendCells(
+    /** Net spend: month -> category -> sum of contributions. Cells that come to nothing are omitted. */
+    public static Map<YearMonth, Map<String, Double>> netSpendCells(
             Collection<? extends Expense> expenses, java.util.function.ToDoubleFunction<Expense> contribution) {
-        Map<YearMonth, Map<String, Double>> raw = new HashMap<>();
+        Map<YearMonth, Map<String, Double>> cells = new HashMap<>();
         for (Expense e : expenses) {
             if (e == null || e.getDate() == null) continue;
             double c = contribution.applyAsDouble(e);
             if (c == 0) continue;
-            raw.computeIfAbsent(YearMonth.from(e.getDate()), k -> new HashMap<>())
-                .merge(e.getCategory(), c, Double::sum);
+            cells.computeIfAbsent(YearMonth.from(e.getDate()), k -> new HashMap<>()).merge(e.getCategory(), c, Double::sum);
         }
-        Map<YearMonth, Map<String, Double>> result = new HashMap<>();
-        raw.forEach((ym, cats) -> {
-            Map<String, Double> clamped = clampCategories(cats);
-            if (!clamped.isEmpty()) result.put(ym, clamped);
-        });
-        return result;
+        cells.values().forEach(cats -> cats.values().removeIf(v -> Math.abs(v) < 1e-9));
+        cells.values().removeIf(Map::isEmpty);
+        return cells;
     }
 
-    /** Sum of the clamped month x category cells. */
-    public static double clampedNetSpend(Collection<? extends Expense> expenses,
-                                         java.util.function.ToDoubleFunction<Expense> contribution) {
-        double total = 0;
-        for (Map<String, Double> cats : clampedSpendCells(expenses, contribution).values()) {
-            for (double v : cats.values()) total += v;
-        }
-        return total;
-    }
-
-    /**
-     * Splits the clamped net spend of {@code expenses} into two parts (items matching
-     * {@code isA} and the rest) that always add up to {@link #netSpend(Collection)}.
-     * Within each month x category cell, each part's own net is clamped at 0 and, if the
-     * two together exceed the cell's clamped net (refunds in one part offsetting spend in
-     * the other), both are scaled down proportionally.
-     *
-     * @return {partA, partB}
-     */
-    public double[] splitNetSpend(Collection<? extends Expense> expenses,
-                                  java.util.function.Predicate<Expense> isA) {
-        Map<YearMonth, Map<String, double[]>> cells = new HashMap<>();
-        for (Expense e : expenses) {
-            if (e == null || e.getDate() == null) continue;
-            double c = spendContribution(e);
-            if (c == 0) continue;
-            double[] cell = cells.computeIfAbsent(YearMonth.from(e.getDate()), k -> new HashMap<>())
-                .computeIfAbsent(e.getCategory(), k -> new double[2]);
-            cell[isA.test(e) ? 0 : 1] += c;
-        }
-        double a = 0, b = 0;
-        for (Map<String, double[]> cats : cells.values()) {
-            for (double[] cell : cats.values()) {
-                double net = Math.max(0, cell[0] + cell[1]);
-                double pa = Math.max(0, cell[0]);
-                double pb = Math.max(0, cell[1]);
-                double sum = pa + pb;
-                if (net <= 1e-9 || sum <= 1e-9) continue;
-                double scale = Math.min(1.0, net / sum);
-                a += pa * scale;
-                b += pb * scale;
-            }
-        }
-        return new double[] {a, b};
-    }
-
-    /**
-     * Net spend per category (spend minus refunds), in base currency, clamped at the
-     * month x category cell and summed over months. Categories that net to 0 are omitted.
-     */
+    /** Net spend per category (spend minus refunds), in base currency. Below zero when more came back than went out. */
     public Map<String, Double> spendByCategory(Collection<? extends Expense> expenses) {
         Map<String, Double> result = new HashMap<>();
-        for (Map<String, Double> cats : clampedSpendCells(expenses, this::spendContribution).values()) {
+        for (Map<String, Double> cats : netSpendByMonthAndCategory(expenses).values()) {
             cats.forEach((cat, v) -> result.merge(cat, v, Double::sum));
         }
+        result.values().removeIf(v -> Math.abs(v) < 1e-9);
         return result;
     }
 
-    /** Unclamped signed net spend per category. */
-    public Map<String, Double> rawSpendByCategory(Collection<? extends Expense> expenses) {
-        Map<String, Double> raw = new HashMap<>();
-        for (Expense e : expenses) {
-            double c = spendContribution(e);
-            if (c != 0) raw.merge(e.getCategory(), c, Double::sum);
-        }
-        return raw;
-    }
-
-    static Map<String, Double> clampCategories(Map<String, Double> raw) {
-        Map<String, Double> result = new HashMap<>();
-        for (Map.Entry<String, Double> en : raw.entrySet()) {
-            if (en.getValue() > 1e-9) result.put(en.getKey(), en.getValue());
-        }
-        return result;
-    }
-
-    /** Net spend = sum of the clamped per-category nets, so totals reconcile with category views. */
+    /** What went out minus what came back. */
     public double netSpend(Collection<? extends Expense> expenses) {
-        return spendByCategory(expenses).values().stream().mapToDouble(Double::doubleValue).sum();
+        return expenses.stream().mapToDouble(this::spendContribution).sum();
     }
 
-    /** Net spend per month per category (each month/category clamped at 0). */
+    /** Net spend per month per category. */
     public Map<YearMonth, Map<String, Double>> netSpendByMonthAndCategory(Collection<? extends Expense> expenses) {
-        return clampedSpendCells(expenses, this::spendContribution);
+        return netSpendCells(expenses, this::spendContribution);
     }
 
-    /** Net spend per month (sum of that month's clamped category nets). */
+    /** Net spend per month (sum of that month's categories). */
     public Map<YearMonth, Double> netSpendByMonth(Collection<? extends Expense> expenses) {
         Map<YearMonth, Double> result = new HashMap<>();
         netSpendByMonthAndCategory(expenses).forEach((ym, cats) ->
@@ -902,8 +906,11 @@ public class SharedState {
         if (ym.isAfter(YearMonth.now()) && manager != null) {
             Set<String> present = new HashSet<>();
             for (Expense e : items) if (e.getRecurringId() != null) present.add(e.getRecurringId());
+            YearMonth now = YearMonth.now();
+            Set<String> paid = paidEarly(expenseList, manager.getUpcomingRecurring(now.atDay(1), now.plusMonths(6).atEndOfMonth()),
+                now, currencyManager).coveredRecurringIds;
             for (Expense e : manager.getUpcomingRecurring(ym.atDay(1), ym.atEndOfMonth())) {
-                if (!e.isIncome() && !e.isExcluded() && !present.contains(e.getRecurringId())) {
+                if (!e.isIncome() && !e.isExcluded() && !present.contains(e.getRecurringId()) && !paid.contains(e.getRecurringId())) {
                     items.add(e);
                 }
             }
@@ -912,7 +919,7 @@ public class SharedState {
             // Typical variable (non-recurring) spend from the projection engine, one
             // synthetic item per category, so the Overview matches the Projections tab.
             // Gross variable spend: this list also carries the month's recurring refund
-            // occurrences, and the month x category clamp nets them exactly once.
+            // occurrences, which are taken off when it is added up.
             projectedGrossVariableByCategory(ym).forEach((cat, amt) -> {
                 if (amt > 1e-9) items.add(new Expense(amt, cat, ym.atDay(1), PROJECTED_VARIABLE_DESCRIPTION));
             });
@@ -941,28 +948,65 @@ public class SharedState {
         return checkup;
     }
 
+    /** Which of the {@code coming} occurrences were paid already, and by what. */
+    static RecurringCoverage paidEarly(Collection<? extends Expense> ledger, Collection<Expense> coming, YearMonth now, CurrencyManager cm) {
+        LocalDate since = now.atDay(1).minusDays(COVERAGE_WINDOW_DAYS * 2L);
+        List<Expense> near = new ArrayList<>();
+        Set<String> present = new HashSet<>();
+        for (Expense e : ledger) {
+            if (e.getDate() == null || e.getDate().isBefore(since)) continue;
+            near.add(e);
+            if (e.getRecurringId() != null) present.add(e.getRecurringId());
+        }
+        for (Expense e : coming) if (!present.contains(e.getRecurringId())) near.add(e);
+        return computeRecurringCoverage(near, cm);
+    }
+
     /** Bills still to come in the window, leaving out any a statement shows were already paid early. */
     public List<Expense> upcomingBills(LocalDate from, LocalDate to) {
         List<Expense> bills = manager.getUpcomingRecurring(from, to);
         bills.removeIf(e -> e.isIncome() || e.isRefund() || e.isExcluded());
-        if (bills.isEmpty()) return bills;
-        List<Expense> all = new ArrayList<>(expenseList);
-        all.addAll(bills);
-        Set<String> paid = computeRecurringCoverage(all, currencyManager).coveredRecurringIds;
-        bills.removeIf(e -> paid.contains(e.getRecurringId()));
+        if (!bills.isEmpty()) {
+            List<Expense> all = new ArrayList<>(expenseList);
+            all.addAll(bills);
+            Set<String> paid = computeRecurringCoverage(all, currencyManager).coveredRecurringIds;
+            bills.removeIf(e -> paid.contains(e.getRecurringId()));
+        }
+        bills.addAll(foundBills(from, to));
+        bills.sort(Comparator.comparing(Expense::getDate));
         return bills;
+    }
+
+    /**
+     * When the repeating payments found in the transactions are due again. Those on the Recurring screen are left
+     * out, as their own schedule says so already, and so are any the user is cancelling or said don't repeat.
+     */
+    public List<Expense> foundBills(LocalDate from, LocalDate to) {
+        List<Expense> due = new ArrayList<>();
+        for (Checkup.Item item : getCheckup().repeating()) {
+            if (item.status() != Checkup.Status.REVIEW && item.status() != Checkup.Status.STILL_CHARGING) continue;
+            Subscription s = item.payment();
+            // The weekly shop can come around like clockwork, but it isn't a bill.
+            if (s.varies() && SubscriptionFinder.EVERYDAY.contains(s.category())) continue;
+            for (int i = 1; ; i++) {
+                LocalDate date = ExpenseManager.nthDate(s.frequency(), s.latest().getDate(), i);
+                if (date.isAfter(to)) break;
+                if (!date.isBefore(from)) due.add(new Expense(s.price(), s.category(), date, s.name()));
+            }
+        }
+        return due;
     }
 
     /** Description of the synthetic items that carry projected variable spend. */
     public static final String PROJECTED_VARIABLE_DESCRIPTION = "Projected variable spending";
 
     private ProjectionEngine.ProjectionResult projectionCache;
-    private YearMonth projectionCacheMonth;
+    private LocalDate projectionCacheDay;
 
     /** Projection of the current state (cached until the ledger changes or a refresh). */
     public ProjectionEngine.ProjectionResult currentProjection() {
         YearMonth now = YearMonth.now();
-        if (projectionCache == null || !now.equals(projectionCacheMonth)) {
+        if (projectionCache == null || !LocalDate.now().equals(projectionCacheDay)) {
             List<RecurringExpense> recurring = manager != null
                 ? new ArrayList<>(manager.getBaseRecurringExpenses()) : new ArrayList<>();
             ProjectionEngine.ProjectionInput input = new ProjectionEngine.ProjectionInput(
@@ -970,10 +1014,50 @@ public class SharedState {
                 incomes != null ? incomes : new HashMap<>(), getRecurringIncome(),
                 budgets != null ? budgets : new HashMap<>(), currencyManager,
                 manager != null ? manager.getOverrides() : null);
+            input.knownUntil = knownUntil();
+            input.scheduledCharges = scheduledCharges(recurring);
             projectionCache = projectionEngine.project(input, now, getRecurringCoverage());
-            projectionCacheMonth = now;
+            projectionCacheDay = LocalDate.now();
         }
         return projectionCache;
+    }
+
+    /**
+     * What was paid for the bills on the Recurring screen before their schedule starts: the payments that would
+     * have covered it, had it started earlier. A series found in the transactions helps where its dates or amounts wander.
+     */
+    private Set<Expense> scheduledCharges(List<RecurringExpense> schedule) {
+        LocalDate oldest = expenseList.stream().map(Expense::getDate).min(Comparator.naturalOrder()).orElse(LocalDate.now());
+        List<Expense> all = new ArrayList<>(expenseList);
+        List<RecurringExpense> bills = schedule.stream().filter(ProjectionEngine::isRecurringSpend).toList();
+        for (RecurringExpense bill : bills) {
+            for (int back = 1; ; back++) {
+                LocalDate date = ExpenseManager.nthDate(bill.getFrequency(), bill.getDate(), -back);
+                if (date.isBefore(oldest.minusDays(COVERAGE_WINDOW_DAYS))) break;
+                Expense before = new Expense(bill.getAmount(), bill.getCategory(), date, bill.getDescription(), "before|" + bill.getId() + "|" + date, bill);
+                before.setCurrency(bill.getCurrency());
+                all.add(before);
+            }
+        }
+        Set<Expense> charges = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (bills.isEmpty()) return charges;
+        charges.addAll(computeRecurringCoverage(all, currencyManager).coveringImports);
+        for (Checkup.Item item : getCheckup().with(Checkup.Status.KNOWN)) {
+            Subscription s = item.payment();
+            // One company can send two bills, so the price has to fit as well as the name.
+            if (bills.stream().anyMatch(b -> b.getFrequency() == s.frequency() && Math.abs(toBase(b) - s.price()) <= 0.2 * s.price()
+                && (MerchantNames.sameMerchant(b.getDescription(), s.latest().getDescription())
+                    || MerchantNames.shareWord(b.getDescription(), s.latest().getDescription())))) charges.addAll(s.charges());
+        }
+        return charges;
+    }
+
+    /** The last day everything is in for: with statements that's where they end, otherwise today. */
+    LocalDate knownUntil() {
+        LocalDate today = LocalDate.now();
+        boolean imported = expenseList.stream().anyMatch(e -> e.getImportId() != null);
+        LocalDate until = imported ? UsualSpend.knownUntil(this, today) : null;
+        return until == null ? today : until;
     }
 
     /** Projected variable spend per category for a future month (empty if out of range). */
@@ -1035,7 +1119,11 @@ public class SharedState {
 
     /** The single income figure for a month, used everywhere in the app. */
     public double incomeForMonth(YearMonth ym) {
-        return resolveMonthlyIncome(actualIncome(ym), plannedIncome(ym), ym, YearMonth.now());
+        double income = resolveMonthlyIncome(actualIncome(ym), plannedIncome(ym), ym, YearMonth.now());
+        if (income > 0 || !ym.isAfter(YearMonth.now())) return income;
+        // Nothing planned or scheduled: what past months suggest, as on the Projections tab.
+        return currentProjection().monthProjections.stream().filter(mp -> mp.month.equals(ym))
+            .mapToDouble(mp -> mp.projectedIncome).findFirst().orElse(0);
     }
 
     /**
@@ -1048,68 +1136,5 @@ public class SharedState {
             return actual > 0 ? actual : planned;
         }
         return Math.max(actual, planned);
-    }
-
-    /** Whether an expense's date falls within the selected chart period. */
-    public boolean matchesPeriod(Expense e, String chartPeriod, int selectedYear,
-                                 YearMonth selectedYearMonth, YearMonth now) {
-        YearMonth ym = YearMonth.from(e.getDate());
-        switch (chartPeriod) {
-            case "By Year":
-                return e.getDate().getYear() == selectedYear;
-            case "By Month":
-                return ym.equals(selectedYearMonth);
-            case "Last 6 Months":
-                return !ym.isBefore(now.minusMonths(5)) && !ym.isAfter(now);
-            case "Last 12 Months":
-                return !ym.isBefore(now.minusMonths(11)) && !ym.isAfter(now);
-            default:
-                return true;
-        }
-    }
-
-    public List<Expense> filterExpensesByPeriod(String chartPeriod, int selectedYear,
-                                                 YearMonth selectedYearMonth, YearMonth now) {
-        return expenseList.stream()
-            .filter(this::countsAsSpend)
-            .filter(e -> matchesPeriod(e, chartPeriod, selectedYear, selectedYearMonth, now))
-            .collect(Collectors.toList());
-    }
-
-    /** Spend items plus refunds (the inputs to net spend) within a chart period. */
-    public List<Expense> filterSpendAndRefundsByPeriod(String chartPeriod, int selectedYear,
-                                                       YearMonth selectedYearMonth, YearMonth now) {
-        return expenseList.stream()
-            .filter(e -> countsAsSpend(e) || isRefundCredit(e))
-            .filter(e -> matchesPeriod(e, chartPeriod, selectedYear, selectedYearMonth, now))
-            .collect(Collectors.toList());
-    }
-
-    public void getMonthRange(String chartPeriod, int selectedYear, YearMonth selectedYearMonth,
-                               YearMonth now, Map<YearMonth, Double> monthlyTotals,
-                               YearMonth[] out) {
-        switch (chartPeriod) {
-            case "By Year":
-                out[0] = YearMonth.of(selectedYear, 1);
-                out[1] = YearMonth.of(selectedYear, 12);
-                break;
-            case "Last 6 Months":
-                out[0] = now.minusMonths(5);
-                out[1] = now;
-                break;
-            case "Last 12 Months":
-                out[0] = now.minusMonths(11);
-                out[1] = now;
-                break;
-            default:
-                if (monthlyTotals.isEmpty()) {
-                    out[0] = now;
-                    out[1] = now;
-                } else {
-                    out[0] = monthlyTotals.keySet().stream().min(Comparator.naturalOrder()).orElse(now);
-                    out[1] = monthlyTotals.keySet().stream().max(Comparator.naturalOrder()).orElse(now);
-                }
-                break;
-        }
     }
 }

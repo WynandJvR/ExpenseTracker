@@ -75,6 +75,15 @@ public class ExpenseManager {
     /** The change that {@link #undo()} would reverse, or null. */
     Command lastCommand() { return undoStack.isEmpty() ? null : undoStack.peek(); }
 
+    /** Makes the latest change and the one before it one undo step, if that one is {@code before}; null if it isn't. */
+    Command joinLast(Command before, Command first) {
+        int size = undoStack.size();
+        if (before == null || size < 2 || undoStack.get(size - 2) != before) return null;
+        Command last = undoStack.pop();
+        undoStack.pop();
+        return undoStack.push(new CompositeCommand(List.of(first, before, last)));
+    }
+
     public boolean canUndo() {
         return !undoStack.isEmpty();
     }
@@ -197,6 +206,10 @@ public class ExpenseManager {
             throw new IllegalArgumentException("Expenses cannot be null");
         }
         validateExpense(newExpense);
+        // Doing nothing would look like it was saved.
+        if (oldExpense.getRecurringId() == null && !(oldExpense instanceof RecurringExpense) && !expenses.contains(oldExpense)) {
+            throw new IllegalArgumentException("This transaction has changed since you opened it. Close this and open it again.");
+        }
         replaceExpenseUnchecked(oldExpense, newExpense);
     }
 

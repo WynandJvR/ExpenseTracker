@@ -75,10 +75,6 @@ class CalculationAuditFixesTest {
         assertTrue(state.coversRecurring(imp));
         assertEquals(20000, state.actualIncome(past), 0.001);
         assertEquals(20000, state.incomeForMonth(past), 0.001);
-
-        ProjectionEngine.ProjectionInput input = new ProjectionEngine.ProjectionInput(
-            List.of(occ, imp), List.of(salary), new HashMap<>(), 0, new HashMap<>(), new CurrencyManager());
-        assertEquals(20000, new ProjectionEngine().computeHistoricalIncome(input, past, new CurrencyManager()), 0.001);
     }
 
     @Test
@@ -165,38 +161,22 @@ class CalculationAuditFixesTest {
 
     // ---------------------------------------------------------------- M8
 
+    /** Bought in January, returned in February: the money that came back is in February's total and in the year's. */
     @Test
-    void clampIsPerMonthAndCategory_totalsReconcile() {
+    void aRefundInALaterMonthComesOffTheTotals() {
         List<Expense> items = List.of(
             exp(100, "Clothing", LocalDate.of(2025, 1, 10)),
             refund(300, "Clothing", LocalDate.of(2025, 2, 10)),
-            exp(50, "Food", LocalDate.of(2025, 2, 11)));
+            exp(500, "Food", LocalDate.of(2025, 2, 11)));
         state.getExpenseList().setAll(items);
 
+        Map<YearMonth, Double> byMonth = state.netSpendByMonth(items);
+        assertEquals(100, byMonth.get(YearMonth.of(2025, 1)), 0.001, "January stays as it was");
+        assertEquals(200, byMonth.get(YearMonth.of(2025, 2)), 0.001);
         Map<String, Double> byCat = state.spendByCategory(items);
-        assertEquals(100, byCat.get("Clothing"), 0.001, "January's clothing spend is not wiped by February's refund");
-        assertEquals(50, byCat.get("Food"), 0.001);
-        double total = state.netSpend(items);
-        assertEquals(150, total, 0.001);
-        double byMonthSum = state.netSpendByMonth(items).values().stream().mapToDouble(Double::doubleValue).sum();
-        assertEquals(total, byMonthSum, 0.001);
-        assertEquals(total, SharedState.clampedNetSpend(items, state::spendContribution), 0.001);
-    }
-
-    @Test
-    void splitNetSpend_partsAddUpToTotal() {
-        LocalDate d = LocalDate.of(2025, 3, 5);
-        Expense recurringLike = exp(80, "Clothing", d);
-        List<Expense> items = List.of(
-            recurringLike,
-            exp(100, "Clothing", d),
-            refund(150, "Clothing", d),
-            exp(40, "Food", d));
-        state.getExpenseList().setAll(items);
-
-        double[] split = state.splitNetSpend(items, e -> e == recurringLike);
-        assertEquals(state.netSpend(items), split[0] + split[1], 0.001);
-        assertTrue(split[0] >= 0 && split[1] >= 0);
+        assertEquals(-200, byCat.get("Clothing"), 0.001);
+        assertEquals(500, byCat.get("Food"), 0.001);
+        assertEquals(300, state.netSpend(items), 0.001);
     }
 
     // ---------------------------------------------------------------- M9 / M10
@@ -263,20 +243,6 @@ class CalculationAuditFixesTest {
         assertTrue(variable > 0);
         assertEquals(variable, state.netSpendForMonth(next), 0.001);
         assertEquals(0, state.projectedVariableSpend(now), 0.001, "Only future months are projected");
-    }
-
-    // ---------------------------------------------------------------- L10
-
-    @Test
-    void historicalIncomeSkipsMonthsWithNoData() {
-        CurrencyManager cm = new CurrencyManager();
-        List<Expense> items = List.of(
-            exp(100, "Food", LocalDate.of(2025, 1, 10)),
-            exp(100, "Food", LocalDate.of(2025, 3, 10)));
-        ProjectionEngine.ProjectionInput input = new ProjectionEngine.ProjectionInput(
-            items, List.of(), new HashMap<>(), 1000, new HashMap<>(), cm);
-        assertEquals(2000, new ProjectionEngine().computeHistoricalIncome(input, YearMonth.of(2025, 3), cm), 0.001,
-            "February has no data at all, so it contributes no planned income");
     }
 
     // ---------------------------------------------------------------- M18

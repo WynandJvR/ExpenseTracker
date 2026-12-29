@@ -121,4 +121,14 @@ class ShopNamesTest {
         assertFalse(actions.rename(row(1, "Food", "POS Purchase Blue Door"), "x".repeat(61)).ok());
         assertTrue(state.getPayeeNames().all().isEmpty());
     }
+
+    @Test
+    void bankCapitalsAreShownAsNormalText() {
+        assertEquals("Greenleaf Market on Long", MerchantNames.withoutCapitals("GREENLEAF MARKET ON LONG"));
+        assertEquals("KFC N1 City", MerchantNames.withoutCapitals("KFC N1 CITY"));
+        assertEquals("Dr A Naidoo", MerchantNames.withoutCapitals("DR A NAIDOO"));
+        assertEquals("Streamly.com", MerchantNames.withoutCapitals("STREAMLY.COM"));
+        assertEquals("ATM Cash & Carry", MerchantNames.withoutCapitals("ATM CASH & CARRY"));
+        assertEquals("Blue Door", MerchantNames.withoutCapitals("Blue Door"), "already readable");
+    }
 }

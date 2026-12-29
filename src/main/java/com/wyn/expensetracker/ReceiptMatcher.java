@@ -24,11 +24,18 @@ import java.util.regex.Pattern;
  * doesn't name the shop, the exact amount, the date and an email that is clearly a receipt must.
  */
 final class ReceiptMatcher {
-    /** A receipt and the payment it belongs to. {@code file} is the PDF, or the email's words when there is none. */
-    record Match(Expense payment, String shop, String subject, LocalDate emailed, byte[] file, String extension) {}
+    /**
+     * A receipt and the payment it belongs to. {@code file} is the PDF, or the email's words when there is none.
+     * {@code id} tells this email from any other, in every export it's in. {@code sure} when the whole name of
+     * the shop and the total both agree, so there's nothing for the user to decide.
+     */
+    record Match(Expense payment, String id, String shop, String subject, LocalDate emailed, byte[] file, String extension, boolean sure) {}
 
-    /** An email that might be a receipt, with the amounts in it read once. {@code totals} are those it says were paid. */
-    record Candidate(MailReader.Email email, String shop, Set<String> names, Set<Long> amounts, Set<Long> totals,
+    /**
+     * An email that might be a receipt, with the amounts in it read once. {@code totals} are those it says were paid;
+     * {@code fullNames} what the shop is called, each run together as one word.
+     */
+    record Candidate(MailReader.Email email, String id, String shop, Set<String> names, Set<String> fullNames, Set<Long> amounts, Set<Long> totals,
                      Map<String, Set<Double>> foreignTotals, byte[] pdf) {}
 
     /** Banks date a payment on the day or a few days later. */
@@ -116,10 +123,24 @@ final class ReceiptMatcher {
         }
         if (amounts.isEmpty() && foreign.isEmpty()) return null;
         String shop = shopName(email);
-        Set<String> names = words(shop + " " + email.from() + " " + email.address().replaceFirst("^.*@", "").replaceFirst("\\.(co|com|org|net)?\\.?\\p{L}+$", ""));
+        String domain = email.address().replaceFirst("^.*@", "").replaceFirst("\\.(co|com|org|net)?\\.?\\p{L}+$", "");
+        Set<String> names = words(shop + " " + email.from() + " " + domain), fullNames = new HashSet<>();
+        for (String name : List.of(shop, email.from(), domain)) fullNames.add(String.join("", words(name)));
+        fullNames.removeIf(n -> n.length() < 4);
         // A big mailbox has thousands of these, so keep only what a match needs.
         MailReader.Email kept = new MailReader.Email(email.date(), email.from(), email.address(), email.subject(), pdf == null ? email.text() : "", List.of());
-        return new Candidate(kept, shop, names, amounts, totals, foreign, pdf);
+        return new Candidate(kept, id(kept, pdf), shop, names, fullNames, amounts, totals, foreign, pdf);
+    }
+
+    private static String id(MailReader.Email email, byte[] pdf) {
+        try {
+            java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
+            hash.update(String.join("\n", email.date().toString(), email.address(), email.subject(), email.text()).getBytes(StandardCharsets.UTF_8));
+            if (pdf != null) hash.update(pdf);
+            return java.util.HexFormat.of().formatHex(hash.digest(), 0, 16);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Java has it
+        }
     }
 
     /** "Receipt from Blue Door for R20" names the shop better than the payment company that sent it. */
@@ -156,8 +177,13 @@ final class ReceiptMatcher {
 
     // ------------------------------------------------------------ matching
 
+    /** How strong a pair is, from the shop's whole name with the total down to a total without a name. */
+    private static final int SURE = 4, TOTAL = 3, FITS = 2, NAMELESS = 1;
+
     /** {@code gap} is how badly the dates fit: a payment normally comes on the day of the email or after it. */
-    private record Pair(Expense payment, Candidate mail, int strength, long gap) {}
+    private record Pair(Expense payment, Candidate mail, int strength, long gap) {
+        long lag() { return ChronoUnit.DAYS.between(mail.email.date(), payment.getDate()); }
+    }
 
     /** Whether an email could be about one of these payments. Most of a mailbox isn't, and doesn't need remembering. */
     boolean isUseful(Candidate c, Collection<Expense> payments) {
@@ -190,8 +216,46 @@ final class ReceiptMatcher {
         return c.totals.contains(amount) && c.totals.stream().allMatch(t -> t <= amount);
     }
 
-    /** At most one receipt per payment and one payment per receipt, the surest first. */
-    List<Match> match(Collection<Expense> payments, List<Candidate> mails) {
+    /** The same, or the only amount in the email. */
+    private static boolean isAllThatWasPaid(long amount, Candidate c) {
+        return c.totals.isEmpty() ? c.amounts.size() == 1 && c.amounts.contains(amount) : isTheTotal(amount, c);
+    }
+
+    /**
+     * Whether the bank's text starts with the shop's whole name, or is that name cut short. Sharing a first word
+     * isn't enough: "Cape Garage" isn't "Cape Books".
+     */
+    private static boolean isTheShop(Set<String> bank, Candidate c) {
+        String text = String.join("", bank);
+        Set<String> starts = new HashSet<>();
+        StringBuilder start = new StringBuilder();
+        for (String word : bank) starts.add(start.append(word).toString());
+        return c.fullNames.stream().anyMatch(n -> starts.contains(n) || n.length() >= 6 && text.startsWith(n)
+            || text.length() >= 6 && n.startsWith(text));
+    }
+
+    /** An order confirmation and an invoice for one purchase: the second isn't the receipt of another payment. */
+    private static boolean sameBuy(Candidate a, Candidate b) {
+        Set<Long> of = a.totals.isEmpty() ? a.amounts : a.totals, other = b.totals.isEmpty() ? b.amounts : b.totals;
+        return a.shop.equalsIgnoreCase(b.shop) && Math.abs(ChronoUnit.DAYS.between(a.email.date(), b.email.date())) <= 2
+            && (!Collections.disjoint(of, other) || a.foreignTotals.values().stream().anyMatch(t -> b.foreignTotals.values().stream().anyMatch(u -> !Collections.disjoint(t, u))));
+    }
+
+    /** Emails of different days, each as long before its payment as the other: someone who buys the same thing every day. */
+    private static boolean eachItsOwn(Pair a, Pair b) { return a.lag() == b.lag() && !a.mail.email.date().equals(b.mail.email.date()); }
+
+    List<Match> match(Collection<Expense> payments, List<Candidate> found) { return match(payments, found, List.of()); }
+
+    /**
+     * At most one receipt per payment and one payment per receipt, the surest first.
+     *
+     * @param taken emails that became a receipt, or were turned down, before
+     */
+    List<Match> match(Collection<Expense> payments, List<Candidate> found, List<Candidate> taken) {
+        // Every export holds the whole mailbox, so the same email can be in several.
+        Map<String, Candidate> once = new java.util.LinkedHashMap<>();
+        for (Candidate c : found) once.putIfAbsent(c.id, c);
+        Collection<Candidate> mails = once.values();
         List<Pair> pairs = new ArrayList<>();
         Map<String, Map<Candidate, Double>> ratios = new TreeMap<>(); // one per email
         List<Pair> foreign = new ArrayList<>();
@@ -207,19 +271,22 @@ final class ReceiptMatcher {
                 long days = ChronoUnit.DAYS.between(c.email.date(), e.getDate()), gap = days >= 0 ? 2 * days : 1 - 2 * days;
                 boolean exact = c.amounts.contains(cents(paid));
                 if (nameless) {
-                    if (exact && isTheTotal(cents(paid), c)) unnamed.add(new Pair(e, c, 1, gap));
+                    if (exact && isTheTotal(cents(paid), c)) unnamed.add(new Pair(e, c, NAMELESS, gap));
                 } else if (exact && sameShop(names, c.names, 1)) {
-                    pairs.add(new Pair(e, c, 3, gap));
+                    pairs.add(new Pair(e, c, !isAllThatWasPaid(cents(paid), c) ? FITS : isTheShop(names, c) ? SURE : TOTAL, gap));
                 } else if (sameShop(names, c.names, 3)) {
                     if (charged > 0) { // no need to go by the rate
-                        if (c.foreignTotals.values().stream().anyMatch(t -> t.contains(charged))) pairs.add(new Pair(e, c, 3, gap));
+                        if (c.foreignTotals.values().stream().anyMatch(t -> t.contains(charged))) {
+                            boolean all = c.foreignTotals.values().stream().allMatch(t -> Collections.max(t) <= charged);
+                            pairs.add(new Pair(e, c, all && isTheShop(names, c) ? SURE : FITS, gap));
+                        }
                         continue;
                     }
                     c.foreignTotals.forEach((code, totals) -> {
                         double total = Collections.max(totals);
                         if (total > 0) ratios.computeIfAbsent(code, k -> new IdentityHashMap<>()).put(c, paid / total);
                     });
-                    if (!c.foreignTotals.isEmpty()) foreign.add(new Pair(e, c, 2, gap));
+                    if (!c.foreignTotals.isEmpty()) foreign.add(new Pair(e, c, FITS, gap));
                 }
             }
             // Two different shops with that amount: there's no telling which it was.
@@ -236,14 +303,18 @@ final class ReceiptMatcher {
         pairs.sort(Comparator.comparingInt((Pair p) -> -p.strength)
             .thenComparing(p -> DELIVERY.matcher(p.mail.email.subject()).find()).thenComparingLong(Pair::gap)
             .thenComparing(p -> p.payment.getDate()).thenComparing(p -> p.mail.email.date()));
+        List<Pair> matched = new ArrayList<>();
         Set<Object> used = Collections.newSetFromMap(new IdentityHashMap<>());
         List<Match> matches = new ArrayList<>();
         for (Pair p : pairs) {
             if (used.contains(p.payment) || used.contains(p.mail)) continue;
             used.add(p.payment);
             used.add(p.mail);
+            boolean sure = p.strength == SURE && matched.stream().noneMatch(o -> sameBuy(o.mail, p.mail) && !eachItsOwn(o, p))
+                && taken.stream().noneMatch(o -> sameBuy(o, p.mail) && (p.lag() != 0 || o.email.date().equals(p.mail.email.date())));
+            matched.add(p);
             MailReader.Email m = p.mail.email;
-            matches.add(new Match(p.payment, p.mail.shop, m.subject(), m.date(), p.mail.pdf != null ? p.mail.pdf : asText(m), p.mail.pdf != null ? ".pdf" : ".txt"));
+            matches.add(new Match(p.payment, p.mail.id, p.mail.shop, m.subject(), m.date(), p.mail.pdf != null ? p.mail.pdf : asText(m), p.mail.pdf != null ? ".pdf" : ".txt", sure));
         }
         matches.sort(Comparator.comparing((Match m) -> m.payment.getDate()).reversed());
         return matches;

@@ -52,6 +52,7 @@ final class TransactionActions {
     /** Replaces {@code old} with {@code updated}, learning from the change if its category is different. */
     Result edit(Expense old, Expense updated) {
         List<Command> steps = new ArrayList<>();
+        if (old.getDebtId() != null && updated.getDebtId() == null) steps.addAll(new Loans(state).withoutThese(List.of(old)));
         steps.add(new EditExpenseCommand(state.getManager(), old, updated));
         int moved = -1;
         if (!updated.getCategory().equals(old.getCategory())) {
@@ -90,13 +91,21 @@ final class TransactionActions {
 
     Result setType(List<Expense> rows, TransactionType type) {
         List<Command> steps = new ArrayList<>();
+        List<Expense> leavingLoans = new ArrayList<>();
         for (Expense row : rows) {
             if (row.getRecurringId() != null || TransactionType.of(row) == type) continue;
             Expense updated = copy(row, row.getAmount(), row.getCategory(), row.getDate(), row.getDescription());
             type.applyTo(updated);
+            if (row.getDebtId() != null && updated.getDebtId() == null) leavingLoans.add(row);
             steps.add(new EditExpenseCommand(state.getManager(), row, updated));
         }
+        steps.addAll(0, withoutLoans(leavingLoans, rows));
         return steps.isEmpty() ? Result.unchanged() : run(steps, Set.of());
+    }
+
+    /** What happens to the rest of a loan when these are no longer part of it, apart from {@code handled} ones. */
+    private List<Command> withoutLoans(List<Expense> leaving, List<Expense> handled) {
+        return leaving.isEmpty() ? List.of() : new Loans(state).withoutThese(leaving, handled);
     }
 
     /** Adds and removes tags, leaving the other tags of each transaction alone. */
@@ -166,6 +175,7 @@ final class TransactionActions {
     /** Deletes transactions; a generated recurring occurrence is skipped on that date instead. */
     Result delete(List<Expense> rows) {
         List<Command> steps = new ArrayList<>();
+        steps.addAll(withoutLoans(rows, rows));
         for (Expense row : rows) steps.add(new DeleteExpenseCommand(state.getManager(), row));
         Result r = run(steps, Set.of());
         if (r.ok()) {
@@ -260,7 +270,33 @@ final class TransactionActions {
             String key = PayeeNames.key(description);
             if (isCutOff(key, m.shop()) && state.getPayeeNames().nameFor(description) == null && named.add(key)) steps.add(nameCommand(key, m.shop(), ""));
         }
-        return steps.isEmpty() ? Result.unchanged() : run(steps, categories);
+        if (steps.isEmpty()) return Result.unchanged();
+        // Saved once at the end, whether that's of doing or of undoing them.
+        steps.add(0, saveEmails(false));
+        steps.add(saveEmails(true));
+        Result r = run(steps, categories);
+        if (!r.ok() && state.getImportRegistry() != null) { // it's the disk that failed: the user didn't turn anything down
+            matches.forEach(m -> state.getImportRegistry().receiptForgotten(m.id()));
+            saveEmails(true).execute();
+        }
+        return r;
+    }
+
+    /** Saves which emails are in use after everything is done ({@code atEnd}) or undone. */
+    private Command saveEmails(boolean atEnd) {
+        return new Command() {
+            @Override public void execute() { if (atEnd) save(); }
+            @Override public void undo() { if (!atEnd) save(); }
+
+            private void save() {
+                if (state.getImportRegistry() == null) return;
+                try {
+                    state.getImportRegistry().save();
+                } catch (IOException e) {
+                    System.err.println("Failed to save which emails were used: " + e.getMessage());
+                }
+            }
+        };
     }
 
     /**
@@ -303,11 +339,13 @@ final class TransactionActions {
                 throw new IllegalArgumentException("Couldn't save a receipt: " + e.getMessage());
             }
             payment.setReceiptPath(fileName);
+            if (state.getImportRegistry() != null) state.getImportRegistry().receiptAttached(match.id(), fileName);
         }
 
         @Override public void undo() {
             if (fileName.equals(payment.getReceiptPath())) payment.setReceiptPath(null); // not one attached since
             file().toFile().delete();
+            if (state.getImportRegistry() != null) state.getImportRegistry().receiptDeclined(match.id());
         }
 
         private java.nio.file.Path file() { return java.nio.file.Path.of(state.getStorage().getReceiptsDir(), fileName); }
@@ -345,6 +383,7 @@ final class TransactionActions {
         updated.setTags(old.getTags());
         updated.setCurrency(old.getCurrency());
         updated.setReceiptPath(old.getReceiptPath());
+        updated.setDebtId(old.getDebtId());
         TransactionType.recategorize(updated, category);
         return updated;
     }
@@ -398,7 +437,7 @@ final class TransactionActions {
     }
 
     /** Runs the steps as one undoable change and saves it. Refreshes the screen when it worked. */
-    private Result run(List<Command> steps, Set<String> categoriesUsed) {
+    Result run(List<Command> steps, Set<String> categoriesUsed) {
         ExpenseManager manager = state.getManager();
         try {
             manager.executeCommand(steps.size() == 1 ? steps.get(0) : new CompositeCommand(steps));

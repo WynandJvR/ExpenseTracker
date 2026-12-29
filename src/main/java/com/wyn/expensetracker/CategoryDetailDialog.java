@@ -19,21 +19,25 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
- * Everything about one spending category: what it cost this month, over the last year and
- * all time, how it moves month to month, and which merchants make it up. Opened by clicking
+ * Everything about one spending category: what it cost in the chosen period, over the last year and
+ * all time, how it moves month to month, and which shops and people make it up. Opened by clicking
  * a category on the Overview.
  */
 public final class CategoryDetailDialog {
 
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH);
-    private static final DateTimeFormatter MONTH_LONG = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+
+    private static final int MAX_PLACES = 10;
 
     private CategoryDetailDialog() {}
+
+    /** A shop or person, and what was paid to them. */
+    record Place(String name, List<Expense> rows, double total) {}
 
     /** Totals for one category, computed with the same rules as the Overview. */
     static final class Summary {
         final Map<YearMonth, Double> byMonth = new TreeMap<>();
-        final Map<String, double[]> merchants = new LinkedHashMap<>(); // name -> {amount, count}
+        final List<Place> places = new ArrayList<>(); // the largest first
         double allTime;
 
         double month(YearMonth ym) { return byMonth.getOrDefault(ym, 0.0); }
@@ -52,36 +56,33 @@ public final class CategoryDetailDialog {
         }
     }
 
-    static Summary summarize(SharedState state, String category) {
+    static Summary summarize(SharedState state, String category) { return summarize(state, category, Period.ALL); }
+
+    /** @param places the dates to list the shops and people for */
+    static Summary summarize(SharedState state, String category, Period places) {
         Summary s = new Summary();
         Set<YearMonth> months = new TreeSet<>();
         for (Expense e : state.getExpenseList()) months.add(YearMonth.from(e.getDate()));
         for (YearMonth ym : months) {
             double v = state.spendByCategory(state.expensesInMonth(ym)).getOrDefault(category, 0.0);
-            if (v > 0) s.byMonth.put(ym, v);
+            if (v != 0) s.byMonth.put(ym, v);
             s.allTime += v;
         }
-        // Merchants, by the user's name for them or else the short form of the bank's ("Checkers Fresh").
-        for (Expense e : state.getExpenseList()) {
-            if (!category.equals(e.getCategory())) continue;
-            double v = state.spendContribution(e);
-            if (v == 0) continue;
-            String name = state.getPayeeNames().nameFor(e.getDescription());
-            if (name == null) name = CategorizationRules.keywordFor(e.getDescription());
-            if (name == null) name = e.getDescription() == null || e.getDescription().isBlank() ? "(no description)" : e.getDescription();
-            double[] agg = s.merchants.computeIfAbsent(name, k -> new double[2]);
-            agg[0] += v;
-            agg[1] += 1;
+        List<Expense> items = state.itemsIn(places).stream().filter(e -> category.equals(e.getCategory()))
+            .filter(e -> state.countsAsSpend(e) || SharedState.isRefundCredit(e)).toList();
+        for (Shop shop : Shop.group(items)) {
+            s.places.add(new Place(state.title(shop.latest()), shop.rows(), shop.rows().stream().mapToDouble(state::spendContribution).sum()));
         }
+        s.places.sort(Comparator.comparingDouble(Place::total).reversed());
         return s;
     }
 
-    public static void show(SharedState state, String category, YearMonth selected, Runnable seeTransactions) {
+    public static void show(SharedState state, String category, Period period, Runnable seeTransactions) {
         Stage stage = new Stage();
         stage.initOwner(state.getStage());
         stage.initModality(Modality.WINDOW_MODAL);
         stage.setTitle(category);
-        Scene scene = new Scene(build(state, category, selected, () -> {
+        Scene scene = new Scene(build(state, category, period, () -> {
             stage.close();
             if (seeTransactions != null) seeTransactions.run();
         }, stage::close), 820, 760);
@@ -98,11 +99,13 @@ public final class CategoryDetailDialog {
     }
 
     /** The dialog's content, separate from the window so it can also be rendered offscreen. */
-    static javafx.scene.Parent build(SharedState state, String category, YearMonth selected,
+    static javafx.scene.Parent build(SharedState state, String category, Period period,
                                      Runnable seeTransactions, Runnable close) {
-        Summary s = summarize(state, category);
+        Summary s = summarize(state, category, period);
         String sym = state.getCurrencySymbol();
-        YearMonth end = selected != null ? selected : YearMonth.now();
+        YearMonth end = period.lastMonth(YearMonth.now());
+        double inPeriod = state.spendByCategory(state.itemsIn(period)).getOrDefault(category, 0.0);
+        int payments = s.places.stream().mapToInt(m -> m.rows().size()).sum();
 
         Label title = new Label(category);
         title.getStyleClass().add("view-title");
@@ -116,9 +119,9 @@ public final class CategoryDetailDialog {
             c.setPercentWidth(25);
             kpis.getColumnConstraints().add(c);
         }
-        kpis.add(kpi(end.format(MONTH_LONG), UIUtils.fmt(s.month(end), sym), "the month you're viewing"), 0, 0);
+        kpis.add(kpi(period.toString(), UIUtils.fmt(inPeriod, sym), payments + (payments == 1 ? " payment" : " payments")), 0, 0);
         kpis.add(kpi("Last 12 months", UIUtils.fmt(s.lastTwelve(end), sym), "up to " + end.format(MONTH)), 1, 0);
-        kpis.add(kpi("Monthly average", UIUtils.fmt(s.monthlyAverage(end), sym), "per month it was used"), 2, 0);
+        kpis.add(kpi("Monthly average", UIUtils.fmt(s.monthlyAverage(end), sym), "over the last 12, when used"), 2, 0);
         kpis.add(kpi("All time", UIUtils.fmt(s.allTime, sym), "everything imported"), 3, 0);
 
         // Month by month, last 12 months
@@ -147,49 +150,27 @@ public final class CategoryDetailDialog {
         ChartHover.install(chart, v -> UIUtils.fmt(v, sym));
         VBox chartCard = card("Month by month", chart);
 
-        // Where it goes: top merchants
+        // Where it went: the largest shops and people
         VBox merchantRows = new VBox(8);
-        List<Map.Entry<String, double[]>> top = new ArrayList<>(s.merchants.entrySet());
-        top.sort((a, b) -> Double.compare(b.getValue()[0], a.getValue()[0]));
-        double max = top.isEmpty() ? 1 : Math.max(top.get(0).getValue()[0], 0.01);
-        double sumAll = top.stream().mapToDouble(e -> Math.max(0, e.getValue()[0])).sum();
-        int shown = 0;
-        for (Map.Entry<String, double[]> m : top) {
-            if (shown++ >= 10) break;
-            double amount = m.getValue()[0];
-            int count = (int) m.getValue()[1];
-            Label name = new Label(m.getKey());
-            name.getStyleClass().add("bar-name");
-            Label amt = new Label(UIUtils.fmt(amount, sym));
-            amt.getStyleClass().add("bar-amount");
-            Label meta = new Label(count + "× · " + (sumAll > 0 ? String.format("%.0f%%", Math.max(0, amount) / sumAll * 100) : ""));
-            meta.getStyleClass().add("bar-share");
-            meta.setMinWidth(70);
-            Region spacer = new Region();
-            HBox.setHgrow(spacer, Priority.ALWAYS);
-            HBox head = new HBox(8, name, spacer, amt, meta);
-            head.setAlignment(Pos.BASELINE_LEFT);
-            Region fill = new Region();
-            fill.getStyleClass().add("bar-fill");
-            StackPane track = new StackPane(fill);
-            track.getStyleClass().add("bar-track");
-            StackPane.setAlignment(fill, Pos.CENTER_LEFT);
-            fill.maxWidthProperty().bind(track.widthProperty().multiply(Math.max(0.01, Math.max(0, amount) / max)));
-            fill.prefWidthProperty().bind(fill.maxWidthProperty());
-            merchantRows.getChildren().add(new VBox(4, head, track));
+        List<Place> top = s.places;
+        double max = top.isEmpty() ? 1 : Math.max(top.get(0).total(), 0.01);
+        double sumAll = top.stream().mapToDouble(m -> Math.max(0, m.total())).sum();
+        for (Place m : top.subList(0, Math.min(MAX_PLACES, top.size()))) {
+            int count = m.rows().size();
+            VBox row = Ui.barRow(m.name(), UIUtils.fmt(m.total(), sym),
+                m.total() > 0 ? String.format("%.0f%%", m.total() / sumAll * 100) : "", m.total() / max, null);
+            row.getChildren().add(Ui.label(count == 1 ? "1 payment" : count + " payments", "bar-note"));
+            Ui.clickable(row, () -> DrillDownDialog.show(state, m.name(), m.rows()));
+            merchantRows.getChildren().add(row);
         }
         if (top.isEmpty()) {
-            Label none = new Label("No spending in this category yet.");
-            none.getStyleClass().add("empty-state-hint");
-            merchantRows.getChildren().add(none);
-        } else if (top.size() > 10) {
-            Label more = new Label("+" + (top.size() - 10) + " more places");
-            more.getStyleClass().add("faint-text");
-            merchantRows.getChildren().add(more);
+            merchantRows.getChildren().add(Ui.label("No spending in this category on these dates.", "empty-state-hint"));
+        } else if (top.size() > MAX_PLACES) {
+            merchantRows.getChildren().add(Ui.label("+" + (top.size() - MAX_PLACES) + " more places", "faint-text"));
         }
-        VBox merchantsCard = card("Where it goes (all time)", merchantRows);
+        VBox merchantsCard = card("Where it went · " + period, merchantRows);
 
-        Button see = new Button("See all " + category + " transactions");
+        Button see = new Button("See these transactions");
         see.getStyleClass().add("accent-button");
         see.setOnAction(e -> seeTransactions.run());
         Button closeButton = new Button("Close");

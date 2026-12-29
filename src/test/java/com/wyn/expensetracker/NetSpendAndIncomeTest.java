@@ -59,7 +59,7 @@ class NetSpendAndIncomeTest {
     }
 
     @Test
-    void refundExceedingSpendClampsCategoryAtZero() {
+    void refundExceedingSpendComesOffTheTotal() {
         LocalDate d = LocalDate.of(2025, 3, 5);
         List<Expense> items = List.of(
             exp(50, "Clothing", "Socks", d),
@@ -68,8 +68,8 @@ class NetSpendAndIncomeTest {
         state.getExpenseList().setAll(items);
 
         Map<String, Double> byCat = state.spendByCategory(items);
-        assertFalse(byCat.containsKey("Clothing"));
-        assertEquals(100.0, state.netSpend(items), 0.001, "Total reconciles with clamped categories");
+        assertEquals(-150.0, byCat.get("Clothing"), 0.001);
+        assertEquals(-50.0, state.netSpend(items), 0.001, "150 out, 200 back");
     }
 
     @Test

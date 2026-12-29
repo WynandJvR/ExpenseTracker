@@ -79,23 +79,4 @@ class ProjectionFilteringTest {
         ProjectionEngine.ProjectionResult r = engine.project(input(all, List.of(), Map.of(), 0), NOW);
         assertEquals(600.0, r.monthProjections.get(0).projectedVariableExpenses, 0.001);
     }
-
-    @Test
-    void historicalIncomeIsNotDoubleCounted() {
-        List<Expense> all = new ArrayList<>();
-        for (int m = 4; m <= 6; m++) {
-            Expense salary = new Expense(20000, "Salary", LocalDate.of(2025, m, 25), "Pay");
-            salary.setIncome(true);
-            all.add(salary);
-            Expense ref = new Expense(100, "Food", LocalDate.of(2025, m, 3), "Refund");
-            ref.setRefund(true);
-            ref.setIncome(true); // legacy flagging
-            all.add(ref);
-        }
-        Map<YearMonth, Double> incomes = Map.of(YearMonth.of(2025, 5), 20000.0);
-        ProjectionEngine.ProjectionInput in = input(all, List.of(), incomes, 20000);
-        // Apr, May, Jun: actual salary each month = 60000 (planned/recurring not added on top,
-        // refunds not income).
-        assertEquals(60000.0, engine.computeHistoricalIncome(in, NOW, cm), 0.001);
-    }
 }

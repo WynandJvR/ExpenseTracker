@@ -25,6 +25,7 @@ public class RecurringController {
     @FXML private VBox totalBox;
     @FXML private Label recurringErrorLabel;
     @FXML private VBox suggestionBox;
+    @FXML private HBox rowButtons;
     @FXML private Button editRecurringButton;
     @FXML private Button deleteRecurringButton;
 
@@ -110,7 +111,9 @@ public class RecurringController {
     private void updateTotal() {
         List<RecurringExpense> all = state.getRecurringList();
         // Only as tall as its rows, so the total follows the last one.
-        recurringTable.setMaxHeight(all.isEmpty() ? Double.MAX_VALUE : HEADER + ROW * all.size());
+        recurringTable.setPrefHeight(all.isEmpty() ? 200 : HEADER + ROW * all.size());
+        recurringTable.setMinHeight(Math.min(120, recurringTable.getPrefHeight()));
+        Ui.show(rowButtons, !all.isEmpty());
         recurringMonthlyColumn.setVisible(all.stream().anyMatch(r -> r.getFrequency() != RecurrenceType.MONTHLY || hasEnded(r) || r.isExcluded()
             || state.toBase(r) != r.getAmount()));
         double in = all.stream().filter(RecurringController::moneyIn).mapToDouble(this::monthly).sum();
@@ -119,7 +122,7 @@ public class RecurringController {
         Ui.show(totalBox, in > 0 || out > 0);
         if (in > 0) totalBox.getChildren().add(totalRow("Money in a month", "+" + fmt(in), out <= 0));
         if (out > 0) totalBox.getChildren().add(totalRow(in > 0 ? "Bills a month" : "Total a month", fmt(out), in <= 0));
-        if (in > 0 && out > 0) totalBox.getChildren().add(totalRow("Left over", (in < out ? "-" : "") + fmt(Math.abs(in - out)), true));
+        if (in > 0 && out > 0) totalBox.getChildren().add(totalRow("Left over", (in < out ? "−" : "") + fmt(Math.abs(in - out)), true));
     }
 
     private static HBox totalRow(String what, String amount, boolean result) {

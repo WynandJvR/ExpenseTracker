@@ -57,13 +57,17 @@
                     <HBox alignment="CENTER_LEFT" spacing="8">
                         <Label text="Where it went" styleClass="card-title" minWidth="-Infinity"/>
                         <Region HBox.hgrow="ALWAYS"/>
-                        <Label fx:id="categorySummaryLabel" styleClass="muted-text"/>
+                        <HBox styleClass="segmented" minWidth="-Infinity">
+                            <ToggleButton fx:id="byCategory" text="Categories" styleClass="segment,segment-first,segment-small" selected="true"/>
+                            <ToggleButton fx:id="byShop" text="Shops and people" styleClass="segment,segment-last,segment-small"/>
+                        </HBox>
                     </HBox>
+                    <Label fx:id="categorySummaryLabel" styleClass="muted-text" wrapText="true"/>
                     <VBox fx:id="categoryBars" spacing="8"/>
                 </VBox>
                 <VBox spacing="16">
                     <VBox spacing="8" styleClass="card">
-                        <Label text="Last 6 months" styleClass="card-title"/>
+                        <Label fx:id="trendTitle" styleClass="card-title"/>
                         <BarChart fx:id="trendChart" styleClass="trend-chart" legendVisible="true" animated="false"
                                   prefHeight="260" minHeight="220" categoryGap="18" barGap="2">
                             <xAxis><CategoryAxis side="BOTTOM" tickLabelGap="6"/></xAxis>

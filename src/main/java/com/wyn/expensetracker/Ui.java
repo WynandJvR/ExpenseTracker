@@ -147,7 +147,7 @@ final class Ui {
         StackPane track = new StackPane(fill);
         track.getStyleClass().add("bar-track");
         StackPane.setAlignment(fill, Pos.CENTER_LEFT);
-        double shown = Math.max(0.01, Math.min(1, ratio));
+        double shown = ratio < 0 ? 0 : Math.max(0.01, Math.min(1, ratio));
         fill.maxWidthProperty().bind(track.widthProperty().multiply(shown));
         fill.prefWidthProperty().bind(fill.maxWidthProperty());
 

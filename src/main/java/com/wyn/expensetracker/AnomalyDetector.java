@@ -184,8 +184,9 @@ public class AnomalyDetector {
                 double severity = Math.min(zScore / 4.0, 1.0);
                 anomalies.add(new Anomaly(
                     Anomaly.AnomalyType.SPENDING_SPIKE,
-                    String.format("Spending spike on %s: %s (daily avg: %s)",
-                        entry.getKey(), UIUtils.fmt(entry.getValue(), cs), UIUtils.fmt(mean, cs)),
+                    String.format("You spent %s on %s, against about %s on a usual day",
+                        UIUtils.fmt(entry.getValue(), cs), entry.getKey().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH)),
+                        UIUtils.fmt(mean, cs)),
                     null, entry.getKey(), severity));
             }
         }

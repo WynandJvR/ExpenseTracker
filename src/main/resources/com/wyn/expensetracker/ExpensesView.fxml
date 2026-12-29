@@ -15,7 +15,10 @@
     <HBox alignment="CENTER_LEFT" spacing="8">
         <VBox spacing="4" HBox.hgrow="ALWAYS">
             <Label text="Transactions" styleClass="view-title"/>
-            <Label fx:id="viewSummaryLabel" styleClass="view-subtitle"/>
+            <HBox spacing="10" alignment="BASELINE_LEFT">
+                <Label fx:id="viewSummaryLabel" styleClass="view-subtitle" minWidth="-Infinity"/>
+                <Label fx:id="viewTotalLabel" styleClass="summary-total"/>
+            </HBox>
         </VBox>
         <MenuButton minWidth="-Infinity" text="Export" styleClass="secondary-button">
             <items>
@@ -27,11 +30,7 @@
 
     <VBox spacing="8">
         <FlowPane hgap="8" vgap="8" alignment="CENTER_LEFT">
-            <TextField fx:id="searchField" promptText="Search" styleClass="search-field" prefWidth="200"/>
-            <HBox styleClass="segmented" minWidth="-Infinity">
-                <ToggleButton fx:id="scopeMonthToggle" text="This month" styleClass="segment,segment-first" selected="true"/>
-                <ToggleButton fx:id="scopeAllToggle" text="All time" styleClass="segment,segment-last"/>
-            </HBox>
+            <TextField fx:id="searchField" promptText="Search" styleClass="search-field" prefWidth="260"/>
             <ComboBox fx:id="filterKindCombo" prefWidth="130" minWidth="130"/>
             <ComboBox fx:id="filterCategoryCombo" prefWidth="160" minWidth="160"/>
             <ToggleButton fx:id="groupToggle" text="Group by shop" styleClass="filter-toggle" minWidth="-Infinity"/>

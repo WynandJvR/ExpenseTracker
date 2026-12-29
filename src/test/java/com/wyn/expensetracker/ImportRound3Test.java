@@ -64,7 +64,8 @@ class ImportRound3Test {
             "28 Dec Shop A 10.00 90.00",
             "02 Jan Shop B 10.00 80.00");
         r = new GenericPdfParser().parseStatement(headerInNextYear);
-        for (ImportItem i : r.getItems()) assertFalse(i.getDate().isAfter(LocalDate.now()), i.getDate().toString());
+        // The parser allows a week, for statements dated slightly ahead.
+        for (ImportItem i : r.getItems()) assertFalse(i.getDate().isAfter(LocalDate.now().plusDays(7)), i.getDate().toString());
     }
 
     // M9 through the Overview's own call path: an imported bill covering a recurring series isn't "large"

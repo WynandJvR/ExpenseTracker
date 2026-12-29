@@ -15,7 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
-/** The receipts found in the user's email, each next to its payment, to approve before anything changes. */
+/** Receipts from the user's email that may belong to another payment, each next to the likely one, to approve first. */
 final class ReceiptsDialog {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
 
@@ -50,10 +50,11 @@ final class ReceiptsDialog {
         scroll.setPrefViewportHeight(Math.min(400, found.size() * 68));
         scroll.getStyleClass().add("scroll-pane");
         rows.setStyle("-fx-padding: 0 14 0 0;"); // room for the scroll bar
-        return new FormDialog(state.getStage(), found.size() == 1 ? "Found a receipt for one payment" : "Found receipts for " + found.size() + " payments", "Attach")
-            .note("Untick any that are wrong. A copy of each receipt is kept with your data; the rest of your email isn't.")
+        return new FormDialog(state.getStage(), found.size() == 1 ? "Is this the right receipt?" : "Are these " + found.size() + " receipts right?", "Attach")
+            .note("These seem to fit, but the shop's name or the total isn't clear enough to add them without asking. Untick any that are wrong. A copy of each receipt is kept with your data; the rest of your email isn't.")
             .add(scroll)
             .width(620)
+            .withoutEnter()
             .onSubmit(() -> {
                 List<ReceiptMatcher.Match> chosen = choices.entrySet().stream().filter(c -> c.getKey().isSelected()).map(Map.Entry::getValue).toList();
                 return chosen.isEmpty() ? "Tick at least one, or press Cancel." : attach.apply(chosen);

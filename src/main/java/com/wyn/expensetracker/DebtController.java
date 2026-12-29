@@ -36,17 +36,20 @@ public class DebtController {
     @FXML private TableColumn<Debt, Debt> debtEndColumn;
     @FXML private TableColumn<Debt, Debt> debtProgressColumn;
     @FXML private TableColumn<Debt, Debt> debtBalanceColumn;
+    @FXML private javafx.scene.layout.HBox rowButtons;
     @FXML private Button recordButton;
     @FXML private Button editButton;
     @FXML private Button scheduleButton;
     @FXML private Button deleteButton;
 
     @FXML private VBox paymentsCard;
-    @FXML private TableView<DebtPayment> paymentTable;
-    @FXML private TableColumn<DebtPayment, DebtPayment> paymentDateColumn;
-    @FXML private TableColumn<DebtPayment, DebtPayment> paymentDebtColumn;
-    @FXML private TableColumn<DebtPayment, DebtPayment> paymentNoteColumn;
-    @FXML private TableColumn<DebtPayment, DebtPayment> paymentAmountColumn;
+    @FXML private VBox suggestCard;
+    @FXML private VBox suggestBox;
+    @FXML private TableView<Entry> paymentTable;
+    @FXML private TableColumn<Entry, Entry> paymentDateColumn;
+    @FXML private TableColumn<Entry, Entry> paymentDebtColumn;
+    @FXML private TableColumn<Entry, Entry> paymentNoteColumn;
+    @FXML private TableColumn<Entry, Entry> paymentAmountColumn;
 
     /** Schedule rows for instalments already paid. */
     private static final PseudoClass PAID = PseudoClass.getPseudoClass("paid");
@@ -55,11 +58,21 @@ public class DebtController {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
 
+    /** Suggestions shown at once; the next ones take the place of those that are answered. */
+    private static final int MAX_SUGGESTIONS = 6;
+
+    /** One line of a loan's history: money borrowed, or a payment. {@code recorded} is null unless it was entered by hand. */
+    private record Entry(LocalDate date, Debt debt, String note, double amount, boolean borrowed, DebtPayment recorded, Expense transaction) {}
+
     private SharedState state;
+    private Loans loans;
+    private LoanMenu menu;
     private boolean initialized = false;
 
     public void init(SharedState state) {
         this.state = state;
+        loans = new Loans(state);
+        menu = new LoanMenu(state);
         if (initialized) return;
         initialized = true;
         Ui.responsive(kpiGrid, 190, 4);
@@ -75,19 +88,81 @@ public class DebtController {
         debtTable.getItems().stream().filter(d -> selected != null && d.getId().equals(selected.getId())
             || debtTable.getItems().size() == 1).findFirst().ifPresent(debtTable.getSelectionModel()::select);
 
-        List<DebtPayment> newestFirst = new ArrayList<>(state.getDebtPayments());
-        newestFirst.sort(Comparator.comparing(DebtPayment::getDate).reversed());
-        paymentTable.setItems(FXCollections.observableArrayList(newestFirst));
-        Ui.show(paymentsCard, !newestFirst.isEmpty());
+        debtTable.refresh(); // the same debts, but what's left of them may have changed
+        List<Entry> history = history();
+        paymentTable.setItems(FXCollections.observableArrayList(history));
+        paymentTable.setPrefHeight(56 + 37 * Math.min(10, history.size()));
+        Ui.show(paymentsCard, !history.isEmpty());
+        showSuggestions();
         Ui.show(kpiGrid, !state.getDebts().isEmpty());
+        Ui.show(rowButtons, !state.getDebts().isEmpty());
         updateSummary();
+    }
+
+    /** Everything borrowed and paid back, newest first. */
+    private List<Entry> history() {
+        List<Entry> all = new ArrayList<>();
+        for (Debt d : state.getDebts()) {
+            for (DebtPayment p : d.paymentsMade(state.getDebtPayments(), state.getExpenseList(), state.getCurrencyManager())) {
+                Expense e = p.getTransaction();
+                all.add(new Entry(p.getDate(), d, e == null ? p.getNote() : state.title(e), p.getAmount(), false, e == null ? p : null, e));
+            }
+        }
+        for (Expense e : state.getExpenseList()) {
+            Debt d = Loans.cameIn(e) ? Loans.byId(state, e.getDebtId()) : null;
+            if (d == null) continue;
+            double rate = state.getCurrencyManager().getRate(d.getCurrency());
+            all.add(new Entry(e.getDate(), d, state.title(e), state.toBase(e) / (rate > 0 ? rate : 1), true, null, e));
+        }
+        all.sort(Comparator.comparing(Entry::date).reversed());
+        return all;
+    }
+
+    // ======================== LOOKS LIKE A LOAN ========================
+
+    private void showSuggestions() {
+        List<Loans.Suggestion> found = Loans.suggestions(state);
+        Ui.show(suggestCard, !found.isEmpty());
+        suggestBox.getChildren().clear();
+        for (Loans.Suggestion s : found.subList(0, Math.min(MAX_SUGGESTIONS, found.size()))) suggestBox.getChildren().add(question(s));
+        if (found.size() > MAX_SUGGESTIONS) {
+            suggestBox.getChildren().add(Ui.label("and " + (found.size() - MAX_SUGGESTIONS) + " more after these", "faint-text"));
+        }
+    }
+
+    private javafx.scene.Node question(Loans.Suggestion s) {
+        Expense e = s.transaction();
+        String amount = CurrencyManager.fmt(e.getAmount(), state.getCurrencyManager().resolveExpenseCurrency(e));
+        String about = e.getDate().format(DAY) + " · ";
+        Button no = Ui.button("No", "ghost-button", () -> {
+            TransactionActions.Result r = loans.dismiss(e);
+            if (r.ok()) state.confirmWithUndo("Not a loan"); else Toast.show(r.error());
+        });
+        if (s.borrowed()) {
+            return Ui.notice("info", amount + " in: " + state.title(e), about + "Did you borrow this?",
+                Ui.button("Yes", "secondary-button", () -> menu.borrow(List.of(e), loans.sameLender(e))), no);
+        }
+        if (s.loans().size() == 1) {
+            Debt loan = s.loans().get(0);
+            return Ui.notice("info", amount + " out: " + state.title(e), about + "Did this pay back " + loan.getName() + "?",
+                Ui.button("Yes", "secondary-button", () -> menu.payBack(List.of(e), loan)), no);
+        }
+        MenuButton which = new MenuButton("Yes, for");
+        which.getStyleClass().add("secondary-button");
+        for (Debt loan : s.loans()) {
+            MenuItem item = new MenuItem(loan.getName());
+            item.setMnemonicParsing(false);
+            item.setOnAction(a -> menu.payBack(List.of(e), loan));
+            which.getItems().add(item);
+        }
+        return Ui.notice("info", amount + " out: " + state.title(e), about + "Did this pay back a loan?", which, no);
     }
 
     // ======================== TABLES ========================
 
     private void setupDebtTable() {
         debtTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
-        debtTable.setPlaceholder(Ui.emptyState("No debts or loans", "Add one to see when it will be paid off."));
+        debtTable.setPlaceholder(Ui.emptyState("No debts or loans", "Right-click money you borrowed under Transactions, or add a loan here."));
         debtTable.setRowFactory(tv -> {
             TableRow<Debt> row = new TableRow<>();
             row.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && !row.isEmpty()) handleEditDebt(); });
@@ -98,11 +173,15 @@ public class DebtController {
             else if (e.getCode() == KeyCode.ENTER) handleEditDebt();
         });
         var none = debtTable.getSelectionModel().selectedItemProperty().isNull();
-        for (Button b : List.of(recordButton, editButton, scheduleButton, deleteButton)) b.disableProperty().bind(none);
+        for (Button b : List.of(recordButton, editButton, deleteButton)) b.disableProperty().bind(none);
+        scheduleButton.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(() -> {
+            Debt d = debtTable.getSelectionModel().getSelectedItem();
+            return d == null || !d.hasTerm();
+        }, debtTable.getSelectionModel().selectedItemProperty()));
 
         text(debtNameColumn, Debt::getName);
-        text(debtRateColumn, d -> java.math.BigDecimal.valueOf(d.getAnnualRate()).stripTrailingZeros().toPlainString() + "%");
-        text(debtPaymentColumn, d -> fmt(monthlyPayment(d), d));
+        text(debtRateColumn, d -> d.getAnnualRate() == 0 ? "None" : java.math.BigDecimal.valueOf(d.getAnnualRate()).stripTrailingZeros().toPlainString() + "%");
+        text(debtPaymentColumn, d -> monthlyPayment(d) > 0 ? fmt(monthlyPayment(d), d) : "Any time");
         text(debtEndColumn, this::endText);
         text(debtBalanceColumn, d -> {
             Debt.BalanceStatus status = state.debtStatus(d);
@@ -133,14 +212,20 @@ public class DebtController {
 
     private void setupPaymentTable() {
         paymentTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
-        text(paymentDateColumn, p -> p.getDate().format(DAY));
-        text(paymentDebtColumn, p -> debtOf(p) == null ? "" : debtOf(p).getName());
-        text(paymentNoteColumn, DebtPayment::getNote);
-        text(paymentAmountColumn, p -> debtOf(p) == null ? UIUtils.fmt(p.getAmount(), state.getCurrencySymbol())
-            : fmt(p.getAmount(), debtOf(p)));
+        text(paymentDateColumn, p -> p.date().format(DAY));
+        text(paymentDebtColumn, p -> p.debt().getName());
+        text(paymentNoteColumn, p -> (p.borrowed() ? "Borrowed" : "Paid back") + (p.note() == null || p.note().isBlank() || p.note().equalsIgnoreCase(p.debt().getName()) ? "" : " · " + p.note()));
+        text(paymentAmountColumn, p -> (p.borrowed() ? "+" : "") + fmt(p.amount(), p.debt()));
         MenuItem delete = new MenuItem("Delete payment");
         delete.setOnAction(e -> deletePayment());
-        paymentTable.setContextMenu(new ContextMenu(delete));
+        ContextMenu options = new ContextMenu(delete);
+        options.setOnShowing(e -> {
+            Entry entry = paymentTable.getSelectionModel().getSelectedItem();
+            delete.setText(entry != null && entry.recorded() == null ? "Not part of a loan" : "Delete payment");
+            // One found by its text stays for as long as the debt looks for that text.
+            delete.setDisable(entry == null || entry.recorded() == null && entry.transaction().getDebtId() == null);
+        });
+        paymentTable.setContextMenu(options);
         paymentTable.setOnKeyPressed(e -> { if (Shortcuts.isDelete(e)) deletePayment(); });
     }
 
@@ -155,10 +240,6 @@ public class DebtController {
         });
     }
 
-    private Debt debtOf(DebtPayment payment) {
-        return state.getDebts().stream().filter(d -> d.getId().equals(payment.getDebtId())).findFirst().orElse(null);
-    }
-
     private static double monthlyPayment(Debt debt) {
         return debt.getMonthlyPayment() > 0 ? debt.getMonthlyPayment() : debt.calculateMonthlyPayment();
     }
@@ -166,6 +247,7 @@ public class DebtController {
     private String endText(Debt debt) {
         double left = state.debtStatus(debt).balance;
         if (left <= 0.01) return "";
+        if (monthlyPayment(debt) <= 0) return "No set date";
         int months = monthsLeft(left, debt.getAnnualRate(), monthlyPayment(debt));
         return months < 0 ? "Never at this rate" : YearMonth.now().plusMonths(months).format(MONTH);
     }
@@ -199,6 +281,10 @@ public class DebtController {
         totalDebtSub.setText(estimated ? "Estimated from the schedule" : "Across all debts");
         monthlyPaymentsLabel.setText(UIUtils.fmt(monthly, symbol));
         totalInterestLabel.setText(UIUtils.fmt(interest, symbol));
+        // Money from family has neither, and two cards saying R0.00 tell nobody anything.
+        boolean scheduled = state.getDebts().stream().anyMatch(d -> monthlyPayment(d) > 0);
+        Ui.show(monthlyPaymentsLabel.getParent(), scheduled);
+        Ui.show(totalInterestLabel.getParent(), scheduled);
         totalPaidLabel.setText(UIUtils.fmt(paid, symbol));
         totalPaidSub.setText(assumed <= 0.005 ? "Recorded and matched payments"
             : "Includes " + UIUtils.fmt(assumed, symbol) + (estimated ? " assumed from the schedule" : " from before your first statement"));
@@ -222,24 +308,20 @@ public class DebtController {
     private void handleDeleteDebt() {
         Debt selected = debtTable.getSelectionModel().getSelectedItem();
         if (selected == null) return;
-        int at = state.getDebts().indexOf(selected);
-        List<DebtPayment> payments = state.getDebtPayments().stream().filter(p -> p.getDebtId().equals(selected.getId())).toList();
-        List<Debt> debts = new ArrayList<>(state.getDebts());
-        debts.remove(selected);
-        List<DebtPayment> others = new ArrayList<>(state.getDebtPayments());
-        others.removeAll(payments);
-        report(DebtDialog.save(state, debts, others), "Deleted " + selected.getName(), () -> {
-            List<Debt> back = new ArrayList<>(state.getDebts());
-            back.add(Math.min(at, back.size()), selected);
-            List<DebtPayment> all = new ArrayList<>(state.getDebtPayments());
-            all.addAll(payments);
-            return DebtDialog.save(state, back, all);
-        });
+        boolean marked = state.getExpenseList().stream().anyMatch(e -> selected.getId().equals(e.getDebtId()));
+        TransactionActions.Result r = loans.delete(selected);
+        if (!r.ok()) Toast.show(r.error());
+        else state.confirmWithUndo("Deleted " + selected.getName() + (marked ? ". Its transactions count as income and spending again" : ""));
     }
 
     private void deletePayment() {
-        DebtPayment selected = paymentTable.getSelectionModel().getSelectedItem();
-        if (selected == null) return;
+        Entry entry = paymentTable.getSelectionModel().getSelectedItem();
+        if (entry == null) return;
+        if (entry.recorded() == null) {
+            if (entry.transaction().getDebtId() != null) menu.release(List.of(entry.transaction()));
+            return;
+        }
+        DebtPayment selected = entry.recorded();
         List<DebtPayment> others = new ArrayList<>(state.getDebtPayments());
         others.remove(selected);
         report(DebtDialog.save(state, null, others), "Payment deleted", () -> {

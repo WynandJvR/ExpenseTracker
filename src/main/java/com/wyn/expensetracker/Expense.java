@@ -17,6 +17,7 @@ public class Expense {
     private boolean refund;
     private String currency; // ISO currency code (e.g., "ZAR", "USD"); null = base currency
     private String receiptPath; // path to attached receipt image
+    private String debtId; // the loan this is part of: money borrowed, or paying it back
     private final Set<String> tags = new LinkedHashSet<>();
 
     public Expense(double amount, String category, LocalDate date, String description) {
@@ -107,6 +108,14 @@ public class Expense {
 
     public void setReceiptPath(String receiptPath) {
         this.receiptPath = receiptPath;
+    }
+
+    public String getDebtId() {
+        return debtId;
+    }
+
+    public void setDebtId(String debtId) {
+        this.debtId = debtId;
     }
 
     /** A copy: changing it doesn't change the transaction. */

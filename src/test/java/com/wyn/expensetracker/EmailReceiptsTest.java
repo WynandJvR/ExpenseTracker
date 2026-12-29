@@ -235,7 +235,9 @@ class EmailReceiptsTest {
     void oneReceiptIsNeverUsedTwice() throws IOException {
         String receipt = mail("1 Jun 2026", "Blue Door <a@bluedoor.co.za>", "Your receipt", "R99.00");
         assertEquals(1, match(receipt, paid(99, "2026-06-01", "Blue Door"), paid(99, "2026-06-02", "Blue Door")).size());
-        assertEquals(2, match(receipt + receipt, paid(99, "2026-06-01", "Blue Door"), paid(99, "2026-06-02", "Blue Door")).size());
+        // Two exports of one mailbox hold the same email twice; a second receipt isn't the same email.
+        assertEquals(1, match(receipt + receipt, paid(99, "2026-06-01", "Blue Door"), paid(99, "2026-06-02", "Blue Door")).size());
+        assertEquals(2, match(receipt + receipt.replace("Your receipt", "Your receipt 2"), paid(99, "2026-06-01", "Blue Door"), paid(99, "2026-06-02", "Blue Door")).size());
     }
 
     @Test
@@ -319,5 +321,173 @@ class EmailReceiptsTest {
         manager.redo();
         assertTrue(file.exists());
         assertEquals(2, manager.getExpenses().stream().filter(TransactionActions::hasOwnReceipt).count());
+    }
+
+    // ------------------------------------------------------------ exports picked up by themselves
+
+    private File file(Path dir, String name, long modified, String content) throws IOException {
+        Files.createDirectories(dir);
+        File f = Files.writeString(dir.resolve(name), content).toFile();
+        assertTrue(f.setLastModified(modified));
+        return f;
+    }
+
+    @Test
+    void onlyExportsAskedForAreTakenFromDownloads() throws IOException {
+        Path downloads = folder.resolve("Downloads"), statements = folder.resolve("Statements");
+        long asked = 1_780_000_000_000L;
+        file(downloads, "takeout-20260101T100000Z-001.zip", asked - 60_000, "old");
+        file(downloads, "photos.zip", asked + 60_000, "not email");
+        file(downloads, "takeout-20260603T100000Z-001.zip", asked + 60_000, ""); // still downloading
+        file(downloads, "takeout-20260604T100000Z-001.zip", asked + 60_000, "half");
+        file(downloads, "takeout-20260604T100000Z-001.zip.part", asked + 60_000, "half");
+        File second = file(downloads, "takeout-20260602T100000Z-1-002.zip", asked + 90_000, "b");
+        File first = file(downloads, "takeout-20260602T100000Z-1-001.zip", asked + 30_000, "a");
+        File mbox = file(statements, "Receipts.mbox", asked - 90_000, "c");
+        file(statements, "statement.pdf", asked, "d");
+
+        assertEquals(List.of(mbox, first, second), EmailExport.find(downloads.toFile(), asked, statements.toFile()));
+        assertEquals(List.of(), EmailExport.find(downloads.toFile(), 0, null), "never asked, so Downloads is left alone");
+        assertEquals(List.of(), EmailExport.find(folder.resolve("missing").toFile(), asked, null));
+        File unpacked = file(downloads.resolve("Takeout").resolve("Mail"), "All mail.mbox", asked + 95_000, "e");
+        assertEquals(List.of(first, second, unpacked), EmailExport.find(downloads.toFile(), asked, null), "Safari unpacks it");
+    }
+
+    @Test
+    void exportsAlreadyReadAreRemembered() throws IOException {
+        ImportRegistry registry = new ImportRegistry(folder.resolve("profile").toString());
+        registry.load();
+        assertEquals(0, registry.getEmailAskedFor());
+        registry.askedForEmail(1000);
+        registry.askedForEmail(2000); // asking again mustn't hide a download from the first time
+        registry.emailRead("takeout-1.zip|5|7");
+        registry.save();
+        ImportRegistry again = new ImportRegistry(folder.resolve("profile").toString());
+        again.load();
+        assertEquals(1000, again.getEmailAskedFor());
+        assertTrue(again.isEmailRead("takeout-1.zip|5|7"));
+        assertFalse(again.isEmailRead("takeout-1.zip|6|7"), "a new download of the same name is read");
+    }
+
+    @Test
+    void onlyAShopAndAmountThatAgreeAreSure() throws IOException {
+        String mail = mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt", "Total R20.00");
+        assertTrue(match(mail, paid(20, "2026-06-01", "POS Purchase Blue Door")).get(0).sure());
+        assertTrue(match(mail, paid(20, "2026-06-01", "POS Purchase Bluedoorcoza")).get(0).sure());
+        assertTrue(match(mail, paid(20, "2026-06-01", "POS Purchase Blue Door Hilltown")).get(0).sure());
+        assertFalse(match(mail, paid(20, "2026-06-01", "POS Purchase")).get(0).sure(), "the bank didn't name the shop");
+        String books = mail("1 Jun 2026", "Cape Books <a@capebooks.co>", "Your receipt", "Total R100.00");
+        for (Expense e : List.of(paid(100, "2026-06-03", "POS Purchase Cape Garage")))
+            assertTrue(match(books, e).stream().noneMatch(ReceiptMatcher.Match::sure), "one word in common");
+        String toys = mail("1 Jun 2026", "Bluebird Toys <a@bluebird.co>", "Your receipt", "Total R100.00");
+        assertTrue(match(toys, paid(100, "2026-06-03", "POS Purchase Blue Door")).stream().noneMatch(ReceiptMatcher.Match::sure));
+    }
+
+    @Test
+    void theTotalGoesBeforeAnItemOnTheReceipt() throws IOException {
+        String order = mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Your order receipt", "Mug R20.00 Lamp R80.00 Total R100.00");
+        List<ReceiptMatcher.Match> found = match(order, paid(20, "2026-06-01", "POS Purchase Blue Door"), paid(100, "2026-06-02", "POS Purchase Blue Door"));
+        assertEquals(1, found.size());
+        assertEquals(100, found.get(0).payment().getAmount());
+        assertTrue(found.get(0).sure());
+        assertFalse(match(order, paid(20, "2026-06-01", "POS Purchase Blue Door")).get(0).sure());
+    }
+
+    @Test
+    void anEmailIsUsedOnceAndUndoTurnsItDown() throws IOException {
+        ImportRegistry registry = new ImportRegistry(folder.resolve("profile").toString());
+        registry.load();
+        state.setImportRegistry(registry);
+        manager.loadExpenses(List.of(paid(20, "2026-06-01", "POS Purchase Blue Door"), paid(20, "2026-06-04", "POS Purchase Blue Door")));
+        List<ReceiptMatcher.Match> found = match(mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt", "Total R20.00"), manager.getExpenses().toArray(new Expense[0]));
+        String id = found.get(0).id();
+        assertTrue(actions.attachReceipts(found).ok());
+        registry.load(); // as after a restart
+        assertEquals(Set.of(id), registry.usedEmails(manager.getExpenses(), false));
+
+        manager.undo();
+        registry.load();
+        assertEquals(Set.of(), registry.usedEmails(manager.getExpenses(), false));
+        assertEquals(Set.of(id), registry.usedEmails(manager.getExpenses(), true), "it doesn't come back by itself");
+        manager.redo();
+        assertEquals(Set.of(id), registry.usedEmails(manager.getExpenses(), false));
+    }
+
+    @Test
+    void twoEmailsAboutOnePurchaseDoNotCoverTwoPaymentsUnasked() throws IOException {
+        String order = mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Order confirmation 7", "Total R20.00"), invoice = mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Tax invoice 7", "Total R20.00");
+        Expense first = paid(20, "2026-06-01", "POS Purchase Blue Door"), later = paid(20, "2026-06-04", "POS Purchase Blue Door");
+        List<ReceiptMatcher.Match> found = match(order + invoice, first, later);
+        assertEquals(1, found.stream().filter(ReceiptMatcher.Match::sure).count());
+        assertSame(first, found.stream().filter(ReceiptMatcher.Match::sure).findFirst().orElseThrow().payment());
+        String four = mail("4 Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt", "Total R20.00");
+        assertTrue(match(order + four, first, later).stream().allMatch(ReceiptMatcher.Match::sure), "two purchases");
+    }
+
+    @Test
+    void undoingAnImportForgetsItsReceiptsInsteadOfTurningThemDown() throws IOException {
+        ImportRegistry registry = new ImportRegistry(folder.resolve("profile").toString());
+        registry.load();
+        state.setImportRegistry(registry);
+        Expense payment = paid(20, "2026-06-01", "POS Purchase Blue Door");
+        Command importing = new Command() {
+            @Override public void execute() { manager.addExpenses(List.of(payment)); }
+            @Override public void undo() { manager.getExpenses().removeIf(e -> true); }
+        };
+        manager.executeCommand(importing);
+        List<ReceiptMatcher.Match> found = match(mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt", "Total R20.00"), payment);
+        assertTrue(actions.attachReceipts(found).ok());
+        Command forget = new Command() {
+            @Override public void execute() {}
+            @Override public void undo() { found.forEach(m -> registry.receiptForgotten(m.id())); }
+        };
+        assertNull(manager.joinLast(forget, forget), "something else came before it");
+        assertNotNull(manager.joinLast(importing, forget));
+        manager.undo();
+        assertTrue(manager.getExpenses().isEmpty(), "one undo takes back both");
+        assertFalse(manager.canUndo());
+        assertEquals(Set.of(), registry.usedEmails(manager.getExpenses(), true));
+        manager.redo();
+        assertEquals(1, manager.getExpenses().stream().filter(TransactionActions::hasOwnReceipt).count());
+    }
+
+    @Test
+    void anEditOfATransactionThatWasReplacedIsNotLostSilently() throws IOException {
+        manager.loadExpenses(List.of(paid(20, "2026-06-01", "POS Purchase Blue Door")));
+        Expense open = manager.getExpenses().get(0);
+        actions.attachReceipts(match(mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt", "Total R20.00"), open));
+        assertFalse(actions.edit(open, TransactionActions.copy(open, 20, "Food", open.getDate(), "Lunch")).ok());
+    }
+
+    @Test
+    void theSamePurchaseEveryDayNeedsNoQuestions() throws IOException {
+        StringBuilder mbox = new StringBuilder();
+        List<Expense> payments = new ArrayList<>();
+        for (int day = 1; day <= 10; day++) {
+            mbox.append(mail(day + " Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt " + day, "Total R25.00"));
+            payments.add(paid(25, "2026-06-" + (day < 10 ? "0" : "") + day, "POS Purchase Blue Door"));
+        }
+        assertEquals(10, match(mbox.toString(), payments.toArray(new Expense[0])).stream().filter(ReceiptMatcher.Match::sure).count());
+    }
+
+    @Test
+    void aFailedSaveDoesNotTurnAReceiptDown() throws IOException {
+        boolean[] full = {true};
+        SharedState failing = new SharedState(manager, new FileStorage(folder.resolve("failing").toString()) {
+            @Override public void saveExpenses(List<Expense> expenses) throws IOException {
+                if (full[0]) throw new IOException("disk full");
+                super.saveExpenses(expenses);
+            }
+        }, FXCollections.observableArrayList("Food", "Uncategorized"), new HashMap<>(), null, null);
+        ImportRegistry registry = new ImportRegistry(folder.resolve("profile").toString());
+        registry.load();
+        failing.setImportRegistry(registry);
+        manager.loadExpenses(List.of(paid(20, "2026-06-01", "POS Purchase Blue Door")));
+        List<ReceiptMatcher.Match> found = match(mail("1 Jun 2026", "Blue Door <a@bluedoor.co>", "Your receipt", "Total R20.00"), manager.getExpenses().get(0));
+        assertFalse(new TransactionActions(failing).attachReceipts(found).ok());
+        registry.load();
+        assertEquals(Set.of(), registry.usedEmails(manager.getExpenses(), true));
+        full[0] = false;
+        assertTrue(new TransactionActions(failing).attachReceipts(found).ok());
     }
 }

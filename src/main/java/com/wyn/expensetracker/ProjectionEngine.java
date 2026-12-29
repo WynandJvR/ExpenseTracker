@@ -18,6 +18,10 @@ public class ProjectionEngine {
         public final CurrencyManager currencyManager;
         /** Skip/edit overrides for recurring occurrences (applied to projected months). */
         public final List<OccurrenceOverride> overrides;
+        /** The last day everything is in for; null when every month before the current one is complete. */
+        LocalDate knownUntil;
+        /** Past charges of bills on the Recurring screen: the schedule has those from now on, so they aren't forecast again. */
+        Set<Expense> scheduledCharges = Set.of();
 
         public ProjectionInput(List<Expense> allExpenses, List<RecurringExpense> recurringExpenses,
                                Map<YearMonth, Double> incomes, double recurringIncome,
@@ -54,30 +58,52 @@ public class ProjectionEngine {
         public Map<String, Double> categoryVariable = new LinkedHashMap<>();
         /**
          * Variable spend per category before leftover recurring refunds are netted in.
-         * The Overview adds the refund occurrences itself and clamps per month x category,
+         * The Overview adds the refund occurrences itself,
          * so it must start from this gross figure to avoid subtracting the refund twice.
          */
         public Map<String, Double> categoryVariableGross = new LinkedHashMap<>();
+        /** Income worked out from past months, because none is planned or scheduled. */
+        boolean incomeEstimated;
+        Forecaster.Range income = Forecaster.Range.NONE;
+        /** Income less spending, added up from the first forecast month to this one. */
+        Forecaster.Range leftOver = Forecaster.Range.NONE;
 
         public MonthProjection(YearMonth month) {
             this.month = month;
         }
     }
 
+    /** Where this month ends up. {@code knownUntil} is null when nothing is known of it yet. */
+    record ThisMonth(YearMonth month, LocalDate knownUntil, double spent, Forecaster.Range end) {}
+
+    /** A past month's forecast, made from only the months before it, and what happened, without scheduled bills. */
+    record PastForecast(YearMonth month, Forecaster.Range forecast, double lastMonth, double actual) {}
+
+    /** Spending a month over the last 3 full months against the 3 before; {@code mostly} is the one payment behind it, or null. */
+    record Change(String category, double before, double after, Expense mostly) {
+        double difference() { return after - before; }
+    }
+
     public static class ProjectionResult {
         public final List<MonthProjection> monthProjections;
-        public final double currentBalance;
-        public final double trendSlope;
-        public final boolean hasSeasonalData;
         public final int dataMonthsAvailable;
+        /** The full months the forecast is based on, oldest first, and their variable spending. */
+        final List<YearMonth> months;
+        final ThisMonth thisMonth;
+        final List<PastForecast> past;
+        final List<Change> changes;
+        /** Average spending over the last 6 full months. */
+        final double recentAverage;
 
-        public ProjectionResult(List<MonthProjection> monthProjections, double currentBalance,
-                                double trendSlope, boolean hasSeasonalData, int dataMonthsAvailable) {
+        ProjectionResult(List<MonthProjection> monthProjections, List<YearMonth> months, ThisMonth thisMonth,
+                         List<PastForecast> past, List<Change> changes, double recentAverage) {
             this.monthProjections = monthProjections;
-            this.currentBalance = currentBalance;
-            this.trendSlope = trendSlope;
-            this.hasSeasonalData = hasSeasonalData;
-            this.dataMonthsAvailable = dataMonthsAvailable;
+            this.months = months;
+            this.dataMonthsAvailable = months.size();
+            this.thisMonth = thisMonth;
+            this.past = past;
+            this.changes = changes;
+            this.recentAverage = recentAverage;
         }
     }
 
@@ -122,6 +148,12 @@ public class ProjectionEngine {
         SharedState.RecurringCoverage coverage = precomputed != null ? precomputed
                 : SharedState.computeRecurringCoverage(input.allExpenses, cm);
 
+        // A bill due soon may have been paid a few days early: then it isn't still to come.
+        Map<YearMonth, List<Expense>> occurrencesByMonth = upcomingOccurrencesByMonth(input, now);
+        SharedState.RecurringCoverage early = SharedState.paidEarly(input.allExpenses,
+                occurrencesByMonth.values().stream().flatMap(List::stream).toList(), now, cm);
+        occurrencesByMonth.values().forEach(list -> list.removeIf(e -> !e.isIncome() && early.coveredRecurringIds.contains(e.getRecurringId())));
+
         // Spend-relevant items: spend (minus covered recurring occurrences) and refunds.
         List<Expense> spendItems = input.allExpenses.stream()
                 .filter(e -> !e.isExcluded())
@@ -131,16 +163,17 @@ public class ProjectionEngine {
                 .collect(Collectors.toList());
 
         // Variable expenses = spend not generated from recurring and not an import that
-        // stands in for a recurring occurrence (those are projected via Algorithm 1).
+        // stands in for a recurring occurrence (those are projected from their schedule).
         List<Expense> variableExpenses = spendItems.stream()
                 .filter(e -> e.getRecurringId() == null)
-                .filter(e -> !coverage.coveringImports.contains(e))
+                .filter(e -> !coverage.coveringImports.contains(e) && !early.coveringImports.contains(e))
+                .filter(e -> !input.scheduledCharges.contains(e))
                 .collect(Collectors.toList());
 
-        // Variable spend net of refunds, clamped at month x category (the app-wide rule);
-        // monthly totals are the sum of the clamped cells.
+        // Variable spend net of refunds, by the app-wide rule. A month where more came back
+        // than went out says nothing about the next, so for a forecast it counts as nothing.
         Map<YearMonth, Map<String, Double>> variableCells =
-                SharedState.clampedSpendCells(variableExpenses, e -> signedSpend(e, cm));
+                SharedState.netSpendCells(variableExpenses, e -> signedSpend(e, cm));
         Map<YearMonth, Double> monthlyVariableTotals = new HashMap<>();
         Map<String, Map<YearMonth, Double>> categoryMonthlyVariable = new HashMap<>();
         variableCells.forEach((ym, cats) -> cats.forEach((cat, v) -> {
@@ -148,36 +181,33 @@ public class ProjectionEngine {
             categoryMonthlyVariable.computeIfAbsent(cat, k -> new HashMap<>()).put(ym, v);
         }));
 
-        // Sorted COMPLETE months with data: the current month is still partial, so it
-        // would drag the trend/average down; only months strictly before now are used.
-        List<YearMonth> dataMonths = monthlyVariableTotals.keySet().stream()
-                .filter(ym -> ym.isBefore(now))
-                .sorted()
-                .collect(Collectors.toList());
+        // Only full months: part of one would drag the forecast down. A first statement seldom starts on the 1st.
+        YearMonth known = input.knownUntil == null || YearMonth.from(input.knownUntil).isAfter(now) ? null : YearMonth.from(input.knownUntil);
+        boolean ended = known != null && input.knownUntil.equals(known.atEndOfMonth());
+        YearMonth lastFull = known == null || known.equals(now) ? now.minusMonths(1) : ended ? known : known.minusMonths(1);
+        List<YearMonth> dataMonths = fullMonths(input.allExpenses, lastFull);
+        double[] variable = dataMonths.stream().mapToDouble(ym -> Math.max(0, monthlyVariableTotals.getOrDefault(ym, 0.0))).toArray();
+        double[] basis = variable;
+        YearMonth basisEnd = dataMonths.isEmpty() ? lastFull : dataMonths.get(dataMonths.size() - 1);
 
-        int dataMonthsAvailable = dataMonths.size();
-
-        // Compute current balance (historical income - historical net spend)
-        double totalHistoricalIncome = computeHistoricalIncome(input, now, cm, coverage);
-        double totalHistoricalExpenses = SharedState.clampedNetSpend(spendItems.stream()
-                .filter(e -> !YearMonth.from(e.getDate()).isAfter(now))
-                .collect(Collectors.toList()), e -> signedSpend(e, cm));
-        double currentBalance = totalHistoricalIncome - totalHistoricalExpenses;
-
-        // Algorithm 3: Linear trend
-        double trendSlope = computeTrendSlope(monthlyVariableTotals, dataMonths);
-
-        // Algorithm 4: Seasonal indices
-        boolean hasSeasonalData = dataMonthsAvailable >= 12;
-        Map<Integer, Double> seasonalIndices = computeSeasonalIndices(monthlyVariableTotals, dataMonths);
-
-        // Algorithm 5: Confidence band stddev
-        double stddev = computeStdDev(monthlyVariableTotals, dataMonths);
-        boolean hasConfidenceBand = dataMonthsAvailable >= 2;
+        // A month that's partly in: what it has so far, plus what usually still comes.
+        Forecaster.Range stillToCome = null;
+        double variableSoFar = 0;
+        if (known != null && !(ended && known.isBefore(now)) && !dataMonths.isEmpty()) {
+            int day = input.knownUntil.getDayOfMonth();
+            variableSoFar = net(variableExpenses.stream()
+                    .filter(e -> YearMonth.from(e.getDate()).equals(known) && e.getDate().getDayOfMonth() <= day).toList(), cm);
+            stillToCome = ended ? Forecaster.Range.NONE : usuallyAfter(day, dataMonths, variableExpenses, cm);
+            // Most of a month says more about the next one than the month before it does.
+            if (day >= NEARLY_FULL) {
+                basis = Arrays.copyOf(variable, variable.length + 1);
+                basis[variable.length] = Math.max(0, variableSoFar + stillToCome.expected());
+                basisEnd = known;
+            }
+        }
 
         // Actual recurring occurrences (with skip/edit overrides) in the projected window,
         // the same source the Overview uses for future months.
-        Map<YearMonth, List<Expense>> occurrencesByMonth = upcomingOccurrencesByMonth(input, now);
 
         // All categories present in recurring + variable
         Set<String> allCategories = new LinkedHashSet<>();
@@ -189,15 +219,18 @@ public class ProjectionEngine {
                 .forEach(e -> allCategories.add(e.getCategory())));
         categoryMonthlyVariable.keySet().forEach(allCategories::add);
 
+        // Income from past months, for when none is planned or scheduled.
+        double[] pastIncome = pastIncome(input, dataMonths, coverage, cm);
+
         // Build 6 month projections
         List<MonthProjection> projections = new ArrayList<>();
         for (int n = 1; n <= 6; n++) {
             YearMonth targetMonth = now.plusMonths(n);
             MonthProjection mp = new MonthProjection(targetMonth);
 
-            // Algorithm 1: Deterministic recurring per category, net of recurring refunds
-            // (e.g. a monthly cashback). A negative net offsets that category's variable
-            // spend below, so the month x category cell is clamped like everywhere else.
+            // Scheduled bills per category, net of recurring refunds
+            // (e.g. a monthly cashback). A negative net is taken off that category's variable
+            // spend below, so a month comes to the same here as on the Overview.
             Map<String, Double> recurringNet = computeRecurringForMonth(
                     occurrencesByMonth.getOrDefault(targetMonth, Collections.emptyList()), cm);
             Map<String, Double> recurringByCategory = new LinkedHashMap<>();
@@ -208,65 +241,45 @@ public class ProjectionEngine {
             });
             double totalRecurring = recurringByCategory.values().stream().mapToDouble(Double::doubleValue).sum();
 
-            // Algorithm 2: WMA per category + seasonal + trend
+            // The total is forecast as a whole, as single categories are too uneven, and split the way
+            // recent months were.
+            Forecaster.Range total = Forecaster.forecast(basis, monthsBetween(basisEnd, targetMonth));
             Map<String, Double> variableByCategory = new LinkedHashMap<>();
-            double totalVariable = 0;
             for (String category : allCategories) {
-                Map<YearMonth, Double> catMonthly = categoryMonthlyVariable.getOrDefault(category, Collections.emptyMap());
-                double catWma = computeWMA(catMonthly, dataMonths);
-                variableByCategory.put(category, catWma);
-                totalVariable += catWma;
+                Map<YearMonth, Double> monthly = categoryMonthlyVariable.getOrDefault(category, Collections.emptyMap());
+                variableByCategory.put(category, Forecaster.weighted(
+                        dataMonths.stream().mapToDouble(ym -> Math.max(0, monthly.getOrDefault(ym, 0.0))).toArray()));
             }
-
-            // Apply seasonal adjustment to variable totals
-            double seasonalIndex = seasonalIndices.getOrDefault(targetMonth.getMonthValue(), 1.0);
-            for (Map.Entry<String, Double> entry : variableByCategory.entrySet()) {
-                entry.setValue(entry.getValue() * seasonalIndex);
-            }
-            totalVariable *= seasonalIndex;
-
-            // Apply trend adjustment
-            double trendAdjustment = trendSlope * n;
-            totalVariable += trendAdjustment;
-            // Distribute trend proportionally across categories
-            if (!variableByCategory.isEmpty()) {
-                double variableSum = variableByCategory.values().stream().mapToDouble(Double::doubleValue).sum();
-                if (variableSum > 0 && trendAdjustment != 0) {
-                    for (Map.Entry<String, Double> entry : variableByCategory.entrySet()) {
-                        double proportion = entry.getValue() / variableSum;
-                        entry.setValue(Math.max(0, entry.getValue() + trendAdjustment * proportion));
-                    }
-                }
-            }
+            double shares = sum(variableByCategory);
+            variableByCategory.replaceAll((cat, v) -> shares <= 0 ? 0 : v / shares * total.expected());
 
             variableByCategory.forEach((cat, v) -> mp.categoryVariableGross.put(cat, Math.max(0, v)));
 
             // Recurring refunds left over after netting against recurring spend reduce the
-            // category's variable spend, clamped at 0 (month x category rule).
-            recurringCredit.forEach((cat, credit) -> variableByCategory.computeIfPresent(cat,
-                    (c, v) -> Math.max(0, v - credit)));
+            // category's variable spend.
+            recurringCredit.forEach((cat, credit) -> variableByCategory.merge(cat, -credit, Double::sum));
 
-            // Recompute totalVariable from clamped category values to stay consistent
-            totalVariable = variableByCategory.values().stream().mapToDouble(Double::doubleValue).sum();
+            double totalVariable = sum(variableByCategory);
 
             mp.projectedRecurringExpenses = totalRecurring;
-            mp.projectedVariableExpenses = Math.max(0, totalVariable);
+            mp.projectedVariableExpenses = totalVariable;
             mp.projectedExpenses = totalRecurring + mp.projectedVariableExpenses;
 
-            // Confidence bands
-            if (hasConfidenceBand) {
-                mp.optimisticExpenses = totalRecurring + Math.max(0, mp.projectedVariableExpenses - stddev);
-                mp.pessimisticExpenses = totalRecurring + mp.projectedVariableExpenses + stddev;
-            } else {
-                mp.optimisticExpenses = mp.projectedExpenses;
-                mp.pessimisticExpenses = mp.projectedExpenses;
-            }
+            double credit = total.expected() - mp.projectedVariableExpenses;
+            mp.optimisticExpenses = totalRecurring + total.low() - credit;
+            mp.pessimisticExpenses = totalRecurring + total.high() - credit;
 
             // Income
             mp.projectedIncome = SharedState.resolveMonthlyIncome(
                     computeRecurringIncomeForMonth(
                             occurrencesByMonth.getOrDefault(targetMonth, Collections.emptyList()), cm),
                     plannedIncome(input, targetMonth), targetMonth, now);
+            mp.income = Forecaster.Range.exactly(mp.projectedIncome);
+            if (mp.projectedIncome <= 0 && !input.incomes.containsKey(targetMonth) && !dataMonths.isEmpty()) {
+                mp.income = Forecaster.forecast(pastIncome, monthsBetween(dataMonths.get(dataMonths.size() - 1), targetMonth));
+                mp.projectedIncome = mp.income.expected();
+                mp.incomeEstimated = mp.projectedIncome > 0;
+            }
 
             // Net savings
             mp.netSavings = mp.projectedIncome - mp.projectedExpenses;
@@ -283,13 +296,144 @@ public class ProjectionEngine {
             projections.add(mp);
         }
 
-        return new ProjectionResult(projections, currentBalance, trendSlope, hasSeasonalData, dataMonthsAvailable);
+        addUp(projections);
+        return new ProjectionResult(projections, dataMonths,
+                thisMonth(input, now, known, spendItems, variableExpenses, dataMonths, stillToCome, basis, basisEnd, occurrencesByMonth, cm),
+                past(dataMonths, variable), changes(dataMonths, spendItems, cm),
+                recentAverage(dataMonths, spendItems, cm));
     }
 
-    // ======================== ALGORITHM 1: DETERMINISTIC RECURRING ========================
+    /** From this day on, an unfinished month is counted among the months a forecast is based on. */
+    private static final int NEARLY_FULL = 20;
+
+    private static double net(List<Expense> items, CurrencyManager cm) { return items.stream().mapToDouble(e -> signedSpend(e, cm)).sum(); }
+
+    private static double sum(Map<String, Double> amounts) { return amounts.values().stream().mapToDouble(Double::doubleValue).sum(); }
+
+    private static int monthsBetween(YearMonth from, YearMonth to) { return (int) from.until(to, java.time.temporal.ChronoUnit.MONTHS); }
+
+    private static Map<YearMonth, Map<String, Double>> spend(List<Expense> items, CurrencyManager cm) {
+        return SharedState.netSpendCells(items, e -> signedSpend(e, cm));
+    }
+
+    private static void addUp(List<MonthProjection> months) {
+        double total = 0;
+        List<Double> worse = new ArrayList<>(), better = new ArrayList<>();
+        for (MonthProjection mp : months) {
+            total += mp.netSavings;
+            worse.add(Math.hypot(mp.pessimisticExpenses - mp.projectedExpenses, mp.income.expected() - mp.income.low()));
+            better.add(Math.hypot(mp.projectedExpenses - mp.optimisticExpenses, mp.income.high() - mp.income.expected()));
+            mp.leftOver = new Forecaster.Range(total - Forecaster.together(worse), total, total + Forecaster.together(better));
+        }
+    }
 
     /**
-     * Recurring occurrences (skip/edit overrides applied) in months now+1 .. now+6, grouped
+     * The months everything is in for, up to {@code lastFull}. The first statement, or the first after a gap, seldom
+     * starts on the 1st, and the last before a gap can stop early. Once there are statements, a purchase or two
+     * typed in don't make a month complete.
+     */
+    private static List<YearMonth> fullMonths(List<Expense> ledger, YearMonth lastFull) {
+        Map<YearMonth, Integer> typed = new HashMap<>();
+        Map<YearMonth, IntSummaryStatistics> imported = new HashMap<>(); // the days of the month
+        for (Expense e : ledger) {
+            if (e.getDate() == null || e.getRecurringId() != null || e instanceof RecurringExpense) continue;
+            YearMonth ym = YearMonth.from(e.getDate());
+            if (e.getImportId() == null) typed.merge(ym, 1, Integer::sum);
+            else imported.computeIfAbsent(ym, k -> new IntSummaryStatistics()).accept(e.getDate().getDayOfMonth());
+        }
+        TreeSet<YearMonth> full = new TreeSet<>();
+        typed.forEach((ym, count) -> { if (imported.isEmpty() || count >= 5) full.add(ym); });
+        imported.forEach((ym, days) -> {
+            boolean startsLate = !imported.containsKey(ym.minusMonths(1)) && days.getMin() > 3;
+            boolean stopsEarly = !imported.containsKey(ym.plusMonths(1)) && ym.isBefore(lastFull) && days.getMax() < 21;
+            if (!startsLate && !stopsEarly) full.add(ym);
+        });
+        return new ArrayList<>(full.headSet(lastFull, true));
+    }
+
+    /** What usually still comes after this day of the month. */
+    private static Forecaster.Range usuallyAfter(int day, List<YearMonth> months, List<Expense> variable, CurrencyManager cm) {
+        Map<YearMonth, Map<String, Double>> whole = spend(variable, cm),
+                until = spend(variable.stream().filter(e -> e.getDate().getDayOfMonth() <= day).toList(), cm);
+        return Forecaster.rest(months.stream()
+                .mapToDouble(ym -> Math.max(0, sum(whole.getOrDefault(ym, Map.of())) - sum(until.getOrDefault(ym, Map.of())))).toArray());
+    }
+
+    private ThisMonth thisMonth(ProjectionInput input, YearMonth now, YearMonth known, List<Expense> spendItems, List<Expense> variable,
+                                List<YearMonth> months, Forecaster.Range stillToCome, double[] basis, YearMonth basisEnd,
+                                Map<YearMonth, List<Expense>> occurrences, CurrencyManager cm) {
+        boolean started = now.equals(known);
+        double bills = Math.max(0, sum(computeRecurringForMonth(occurrences.getOrDefault(now, List.of()).stream()
+                .filter(e -> !started || e.getDate().isAfter(input.knownUntil)).toList(), cm)));
+        // Another account, or something typed in, may already go further than the day everything is in for.
+        List<Expense> soFar = spendItems.stream().filter(e -> YearMonth.from(e.getDate()).equals(now)
+                && (e.getRecurringId() == null || started && !e.getDate().isAfter(input.knownUntil))).toList();
+        double spent = net(soFar, cm);
+        int lastDay = soFar.stream().mapToInt(e -> e.getDate().getDayOfMonth()).max().orElse(1);
+        if (started) lastDay = Math.max(lastDay, input.knownUntil.getDayOfMonth());
+        Forecaster.Range end = (months.isEmpty() ? Forecaster.Range.NONE : usuallyAfter(lastDay, months, variable, cm)).plus(spent + bills);
+        if (!started) {
+            Forecaster.Range month = basisEnd.isBefore(now) ? Forecaster.forecast(basis, monthsBetween(basisEnd, now)) : Forecaster.Range.NONE;
+            return new ThisMonth(now, null, spent, soFar.isEmpty() ? month.plus(bills) : end.atLeast(month.plus(bills)));
+        }
+        double untilThen = net(soFar.stream().filter(e -> !e.getDate().isAfter(input.knownUntil)).toList(), cm);
+        return new ThisMonth(now, input.knownUntil, spent, end.atLeast((stillToCome == null ? Forecaster.Range.NONE : stillToCome).plus(untilThen + bills)));
+    }
+
+    /** Variable spending only: what a scheduled bill came to is known now, but wasn't always then. */
+    private static List<PastForecast> past(List<YearMonth> months, double[] variable) {
+        return Forecaster.check(variable).stream()
+                .map(c -> new PastForecast(months.get(c.month()), c.forecast(), c.lastMonth(), c.actual())).toList();
+    }
+
+    private static double recentAverage(List<YearMonth> months, List<Expense> spendItems, CurrencyManager cm) {
+        Map<YearMonth, Map<String, Double>> all = spend(spendItems, cm);
+        return months.stream().skip(Math.max(0, months.size() - 6)).mapToDouble(ym -> sum(all.getOrDefault(ym, Map.of()))).average().orElse(0);
+    }
+
+    /** Categories whose spending moved the most, the biggest first. */
+    private static List<Change> changes(List<YearMonth> months, List<Expense> spendItems, CurrencyManager cm) {
+        if (months.size() < 6) return List.of();
+        List<YearMonth> after = months.subList(months.size() - 3, months.size()), before = months.subList(months.size() - 6, months.size() - 3);
+        Map<YearMonth, Map<String, Double>> all = spend(spendItems, cm);
+        Set<String> categories = new TreeSet<>();
+        double total = 0;
+        for (YearMonth ym : months.subList(months.size() - 6, months.size())) {
+            categories.addAll(all.getOrDefault(ym, Map.of()).keySet());
+            total += sum(all.getOrDefault(ym, Map.of())) / 6;
+        }
+        List<Change> changes = new ArrayList<>();
+        for (String category : categories) {
+            double was = Math.max(0, average(all, before, category)), is = Math.max(0, average(all, after, category)), difference = Math.abs(is - was);
+            if (difference < 0.02 * total || difference < 0.15 * Math.max(was, is)) continue;
+            List<YearMonth> higher = is > was ? after : before;
+            Expense biggest = spendItems.stream().filter(e -> category.equals(e.getCategory()) && higher.contains(YearMonth.from(e.getDate())))
+                    .max(Comparator.comparingDouble(e -> signedSpend(e, cm))).orElse(null);
+            boolean mostly = biggest != null && signedSpend(biggest, cm) / 3 >= 0.6 * difference;
+            changes.add(new Change(category, was, is, mostly ? biggest : null));
+        }
+        changes.sort(Comparator.comparingDouble((Change c) -> Math.abs(c.difference())).reversed());
+        return changes;
+    }
+
+    private static double average(Map<YearMonth, Map<String, Double>> all, List<YearMonth> months, String category) {
+        return months.stream().mapToDouble(ym -> all.getOrDefault(ym, Map.of()).getOrDefault(category, 0.0)).average().orElse(0);
+    }
+
+    /** Income received in each of {@code months}; one that an imported credit covers isn't counted twice. */
+    private static double[] pastIncome(ProjectionInput input, List<YearMonth> months, SharedState.RecurringCoverage coverage, CurrencyManager cm) {
+        Map<YearMonth, Double> received = new HashMap<>();
+        for (Expense e : input.allExpenses) {
+            if (e.isExcluded() || !SharedState.isIncomeItem(e) || coverage.coveredRecurringIds.contains(e.getRecurringId())) continue;
+            received.merge(YearMonth.from(e.getDate()), toBase(e, cm), Double::sum);
+        }
+        return months.stream().mapToDouble(ym -> received.getOrDefault(ym, 0.0)).toArray();
+    }
+
+    // ======================== SCHEDULED BILLS ========================
+
+    /**
+     * Recurring occurrences (skip/edit overrides applied) in months now .. now+6, grouped
      * by month, generated by the same ExpenseManager logic the Overview uses.
      */
     static Map<YearMonth, List<Expense>> upcomingOccurrencesByMonth(ProjectionInput input, YearMonth now) {
@@ -299,7 +443,7 @@ public class ProjectionEngine {
         scratch.setOverrides(input.overrides);
         List<Expense> templates = new ArrayList<>(input.recurringExpenses);
         scratch.loadExpenses(templates);
-        for (Expense e : scratch.getUpcomingRecurring(now.plusMonths(1).atDay(1), now.plusMonths(6).atEndOfMonth())) {
+        for (Expense e : scratch.getUpcomingRecurring(now.atDay(1), now.plusMonths(6).atEndOfMonth())) {
             byMonth.computeIfAbsent(YearMonth.from(e.getDate()), k -> new ArrayList<>()).add(e);
         }
         return byMonth;
@@ -307,7 +451,7 @@ public class ProjectionEngine {
 
     /**
      * Signed recurring spend per category for a month: that month's spend occurrences minus
-     * its refund occurrences (unclamped; the caller clamps the month x category cell).
+     * its refund occurrences.
      */
     private Map<String, Double> computeRecurringForMonth(List<Expense> occurrences, CurrencyManager cm) {
         Map<String, Double> result = new LinkedHashMap<>();
@@ -338,146 +482,5 @@ public class ProjectionEngine {
     private static double plannedIncome(ProjectionInput input, YearMonth ym) {
         Double v = input.incomes.get(ym);
         return v != null ? v : input.recurringIncome;
-    }
-
-    // ======================== ALGORITHM 2: WEIGHTED MOVING AVERAGE ========================
-
-    private double computeWMA(Map<YearMonth, Double> categoryMonthly, List<YearMonth> dataMonths) {
-        if (dataMonths.isEmpty()) return 0;
-
-        // Take last 6 months with actual data
-        List<YearMonth> recentMonths = dataMonths.subList(Math.max(0, dataMonths.size() - 6), dataMonths.size());
-
-        double weightedSum = 0;
-        double weightTotal = 0;
-        for (int i = 0; i < recentMonths.size(); i++) {
-            double weight = i + 1; // oldest=1, most recent=highest
-            double value = categoryMonthly.getOrDefault(recentMonths.get(i), 0.0);
-            weightedSum += weight * value;
-            weightTotal += weight;
-        }
-
-        return weightTotal > 0 ? weightedSum / weightTotal : 0;
-    }
-
-    // ======================== ALGORITHM 3: LINEAR TREND DETECTION ========================
-
-    private double computeTrendSlope(Map<YearMonth, Double> monthlyTotals, List<YearMonth> dataMonths) {
-        // Requires 3+ months
-        List<YearMonth> last12 = dataMonths.subList(Math.max(0, dataMonths.size() - 12), dataMonths.size());
-        if (last12.size() < 3) return 0;
-
-        int n = last12.size();
-        double[] x = new double[n];
-        double[] y = new double[n];
-
-        for (int i = 0; i < n; i++) {
-            x[i] = i;
-            y[i] = monthlyTotals.getOrDefault(last12.get(i), 0.0);
-        }
-
-        double xMean = Arrays.stream(x).average().orElse(0);
-        double yMean = Arrays.stream(y).average().orElse(0);
-
-        double numerator = 0;
-        double denominator = 0;
-        for (int i = 0; i < n; i++) {
-            numerator += (x[i] - xMean) * (y[i] - yMean);
-            denominator += (x[i] - xMean) * (x[i] - xMean);
-        }
-
-        double slope = denominator != 0 ? numerator / denominator : 0;
-
-        // Cap at ±20% of mean
-        double cap = yMean * 0.20;
-        slope = Math.max(-cap, Math.min(cap, slope));
-
-        return slope;
-    }
-
-    // ======================== ALGORITHM 4: SEASONAL ADJUSTMENT ========================
-
-    private Map<Integer, Double> computeSeasonalIndices(Map<YearMonth, Double> monthlyTotals, List<YearMonth> dataMonths) {
-        Map<Integer, Double> indices = new HashMap<>();
-        // Default all months to 1.0
-        for (int m = 1; m <= 12; m++) indices.put(m, 1.0);
-
-        if (dataMonths.size() < 12) return indices;
-
-        // Compute average for each calendar month
-        Map<Integer, List<Double>> monthValues = new HashMap<>();
-        for (YearMonth ym : dataMonths) {
-            monthValues.computeIfAbsent(ym.getMonthValue(), k -> new ArrayList<>())
-                    .add(monthlyTotals.getOrDefault(ym, 0.0));
-        }
-
-        double overallAvg = dataMonths.stream()
-                .mapToDouble(ym -> monthlyTotals.getOrDefault(ym, 0.0))
-                .average().orElse(0);
-        if (overallAvg <= 0) return indices;
-
-        for (Map.Entry<Integer, List<Double>> entry : monthValues.entrySet()) {
-            double monthAvg = entry.getValue().stream().mapToDouble(Double::doubleValue).average().orElse(0);
-            indices.put(entry.getKey(), monthAvg / overallAvg);
-        }
-
-        return indices;
-    }
-
-    // ======================== ALGORITHM 5: CONFIDENCE BANDS ========================
-
-    private double computeStdDev(Map<YearMonth, Double> monthlyTotals, List<YearMonth> dataMonths) {
-        List<YearMonth> last12 = dataMonths.subList(Math.max(0, dataMonths.size() - 12), dataMonths.size());
-        if (last12.size() < 2) return 0;
-
-        double[] values = last12.stream()
-                .mapToDouble(ym -> monthlyTotals.getOrDefault(ym, 0.0))
-                .toArray();
-
-        double mean = Arrays.stream(values).average().orElse(0);
-        double variance = Arrays.stream(values)
-                .map(v -> (v - mean) * (v - mean))
-                .sum() / (values.length - 1);
-
-        return Math.sqrt(variance);
-    }
-
-    // ======================== HELPER ========================
-
-    /**
-     * Historical income through {@code upTo}, one figure per month via
-     * {@link SharedState#resolveMonthlyIncome} (actual income transactions when present,
-     * otherwise planned) — never both. Only months that have ledger data (any non-excluded
-     * expense, refund or income) contribute: a gap month with no data at all adds nothing,
-     * since its spend is unknown too. Generated recurring income occurrences that an
-     * imported credit already covers are not counted twice. Refunds are not income.
-     */
-    double computeHistoricalIncome(ProjectionInput input, YearMonth upTo, CurrencyManager cm) {
-        return computeHistoricalIncome(input, upTo, cm, null);
-    }
-
-    /** @param precomputed coverage of {@code input.allExpenses}; null computes it here */
-    double computeHistoricalIncome(ProjectionInput input, YearMonth upTo, CurrencyManager cm,
-                                   SharedState.RecurringCoverage precomputed) {
-        SharedState.RecurringCoverage coverage = precomputed != null ? precomputed
-                : SharedState.computeRecurringCoverage(input.allExpenses, cm);
-        Map<YearMonth, Double> actualByMonth = new HashMap<>();
-        Set<YearMonth> dataMonths = new HashSet<>();
-        for (Expense e : input.allExpenses) {
-            if (e.isExcluded() || e.getDate() == null) continue;
-            YearMonth ym = YearMonth.from(e.getDate());
-            if (ym.isAfter(upTo)) continue;
-            dataMonths.add(ym);
-            if (SharedState.isIncomeItem(e)) {
-                if (e.getRecurringId() != null && coverage.coveredRecurringIds.contains(e.getRecurringId())) continue;
-                actualByMonth.merge(ym, toBase(e, cm), Double::sum);
-            }
-        }
-        double total = 0;
-        for (YearMonth cur : dataMonths) {
-            total += SharedState.resolveMonthlyIncome(
-                    actualByMonth.getOrDefault(cur, 0.0), plannedIncome(input, cur), cur, upTo);
-        }
-        return total;
     }
 }

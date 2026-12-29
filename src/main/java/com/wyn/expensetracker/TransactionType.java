@@ -29,7 +29,7 @@ enum TransactionType {
         if (category.equals(was)) return;
         e.setCategory(category);
         if (TransactionClassifier.TRANSFERS.equals(category)) e.setExcluded(true);
-        else if (TransactionClassifier.TRANSFERS.equals(was)) e.setExcluded(false);
+        else if (TransactionClassifier.TRANSFERS.equals(was)) e.setExcluded(e.getDebtId() != null);
     }
 
     void applyTo(Expense e) {
@@ -37,6 +37,7 @@ enum TransactionType {
         e.setExcluded(this == NOT_COUNTED);
         // A row left out of totals keeps its direction, so statements and exports still read right.
         if (this == NOT_COUNTED) return;
+        e.setDebtId(null); // the user says it counts, so it isn't part of a loan
         e.setIncome(this == INCOME);
         e.setRefund(this == REFUND);
     }

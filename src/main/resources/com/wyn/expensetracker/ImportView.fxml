@@ -71,11 +71,20 @@
             </TableView>
         </VBox>
 
+        <!-- Emailed receipts -->
+        <HBox spacing="14" alignment="CENTER_LEFT" styleClass="card">
+            <VBox spacing="2" HBox.hgrow="ALWAYS">
+                <Label text="Receipts from Gmail" styleClass="card-title"/>
+                <Label fx:id="emailLabel" styleClass="muted-text" wrapText="true"/>
+            </VBox>
+            <Button minWidth="-Infinity" text="Export my Gmail…" styleClass="secondary-button" onAction="#handleGetEmail"/>
+        </HBox>
+
         <!-- Receipts -->
         <HBox spacing="14" alignment="CENTER_LEFT" styleClass="card">
             <VBox spacing="2" HBox.hgrow="ALWAYS">
-                <Label text="Receipts" styleClass="card-title"/>
-                <Label text="Drop your exported Gmail (the zip from Google Takeout) above to match emailed receipts to your payments, or photograph a till slip to add its items. It's all read on this computer." styleClass="muted-text" wrapText="true"/>
+                <Label text="Till slips" styleClass="card-title"/>
+                <Label text="Photograph a till slip to add its items. It's read on this computer." styleClass="muted-text" wrapText="true"/>
             </VBox>
             <Button minWidth="-Infinity" text="Scan receipt…" styleClass="secondary-button" onAction="#handleScanReceipt"/>
         </HBox>

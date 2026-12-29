@@ -57,17 +57,13 @@ class SpendFilterTest {
     }
 
     @Test
-    void filterExpensesByPeriod_omitsRefunds() {
+    void aPeriodsSpendIsNetOfRefunds() {
         Expense normal = expense(100, "Food", "Groceries", LocalDate.of(2025, 3, 1));
         Expense refund = expense(40, "Food", "Returned item", LocalDate.of(2025, 3, 2));
         refund.setRefund(true);
         state.getExpenseList().setAll(normal, refund);
 
-        List<Expense> spend = state.filterExpensesByPeriod(
-            "By Month", 2025, YearMonth.of(2025, 3), YearMonth.of(2025, 3));
-
-        assertEquals(1, spend.size());
-        assertSame(normal, spend.get(0));
+        assertEquals(60, state.netSpend(state.itemsIn(Period.of(YearMonth.of(2025, 3)))), 0.001);
     }
 
     // ======================== SELECTIVE RECURRING DEDUP ========================

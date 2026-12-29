@@ -18,6 +18,10 @@ public class Debt {
     private String currency;
     /** Optional keyword identifying this debt's instalments on imported statements (e.g. a debit order reference). */
     private String paymentKeyword;
+    /** False for money from family or friends: paid back whenever, without interest. */
+    private boolean hasTerm = true;
+    /** The amount borrowed is what the transactions marked as this loan add up to. */
+    private boolean fromTransactions;
 
     public Debt(String id, String name, double principal, double annualRate, int termMonths,
                 LocalDate startDate, String paymentFrequency, double monthlyPayment, String currency) {
@@ -44,6 +48,17 @@ public class Debt {
         this.monthlyPayment = monthlyPayment;
         this.currency = currency;
     }
+
+    /** A loan that is paid back whenever, without interest or a schedule. */
+    static Debt withoutTerm(String id, String name, double principal, LocalDate startDate, String currency) {
+        Debt debt = new Debt(id, name, principal, 0, 1, startDate, "MONTHLY", 0, currency);
+        debt.hasTerm = false;
+        return debt;
+    }
+
+    public boolean hasTerm() { return hasTerm; }
+    public boolean isFromTransactions() { return fromTransactions; }
+    public void setFromTransactions(boolean fromTransactions) { this.fromTransactions = fromTransactions; }
 
     /**
      * Rejects NaN/Infinity (e.g. typed "NaN" or "1e999", which Double.parseDouble accepts).
@@ -79,6 +94,7 @@ public class Debt {
 
     /** Calculate the standard monthly payment using amortization formula. */
     public double calculateMonthlyPayment() {
+        if (!hasTerm) return 0;
         double monthlyRate = annualRate / 100.0 / 12.0;
         if (monthlyRate == 0) return principal / termMonths;
         return principal * (monthlyRate * Math.pow(1 + monthlyRate, termMonths))
@@ -105,6 +121,7 @@ public class Debt {
      */
     public List<AmortizationEntry> getAmortizationSchedule() {
         List<AmortizationEntry> schedule = new ArrayList<>();
+        if (!hasTerm) return schedule;
         double balance = principal;
         double rate = monthlyRate();
         double payment = getScheduledPayment();
@@ -245,26 +262,30 @@ public class Debt {
     }
 
     /**
-     * Imported transactions that pay this debt: imported (has an import id), not
+     * Transactions that pay this debt: those the user marked as such, and the imported ones that match: imported (has an import id), not
      * income/refund (items excluded as transfers, e.g. "TRF TO LOAN ACC", DO count), dated on/after the start date, whose description matches the
      * payment keyword. Amounts are converted to the debt's currency via {@code cm}
      * (null = taken as-is).
      */
     public List<DebtPayment> matchImportedPayments(Collection<? extends Expense> expenses, CurrencyManager cm) {
         List<DebtPayment> result = new ArrayList<>();
-        if (paymentKeyword == null || expenses == null) return result;
+        if (expenses == null) return result;
         for (Expense e : expenses) {
-            if (e == null || e.getImportId() == null || e.getRecurringId() != null) continue;
-            if (e.isIncome() || e.isRefund() || e.getDate() == null) continue;
-            if (startDate != null && e.getDate().isBefore(startDate)) continue;
-            if (!matchesPaymentKeyword(e.getDescription())) continue;
+            if (e == null || e.getRecurringId() != null || e.isIncome() || e.isRefund() || e.getDate() == null) continue;
+            if (e.getDebtId() != null) {
+                if (!e.getDebtId().equals(id)) continue;
+            } else {
+                if (paymentKeyword == null || e.getImportId() == null) continue;
+                if (startDate != null && e.getDate().isBefore(startDate)) continue;
+                if (!matchesPaymentKeyword(e.getDescription())) continue;
+            }
             double amount = e.getAmount();
             if (cm != null) {
                 double base = cm.toBase(e.getAmount(), e.getCurrency());
                 double debtRate = cm.getRate(currency);
                 amount = debtRate > 0 ? base / debtRate : base;
             }
-            result.add(new DebtPayment(id, amount, e.getDate(), "Imported: " + e.getDescription()));
+            result.add(new DebtPayment(id, amount, e.getDate(), "Imported: " + e.getDescription(), e));
         }
         return result;
     }
@@ -339,6 +360,14 @@ public class Debt {
         return kept;
     }
 
+    /** Every payment towards this debt, once: those recorded by hand and those found on transactions. */
+    List<DebtPayment> paymentsMade(Collection<DebtPayment> manualPayments, Collection<? extends Expense> expenses, CurrencyManager cm) {
+        List<DebtPayment> manual = ownPayments(manualPayments);
+        List<DebtPayment> all = new ArrayList<>(manual);
+        all.addAll(dropDuplicateImports(manual, matchImportedPayments(expenses, cm)));
+        return all;
+    }
+
     /**
      * Balance from manual payments plus imported transactions matching the payment keyword
      * (imports duplicating a manual payment are dropped). If there are no payments at all,
@@ -352,9 +381,11 @@ public class Debt {
     public BalanceStatus resolveBalance(Collection<DebtPayment> manualPayments,
                                         Collection<? extends Expense> expenses,
                                         CurrencyManager cm, LocalDate asOf) {
-        List<DebtPayment> manual = ownPayments(manualPayments);
-        List<DebtPayment> all = new ArrayList<>(manual);
-        all.addAll(dropDuplicateImports(manual, matchImportedPayments(expenses, cm)));
+        List<DebtPayment> all = paymentsMade(manualPayments, expenses, cm);
+        if (!hasTerm) {
+            double paid = getTotalPaid(all), left = principal - paid;
+            return new BalanceStatus(left < EPS ? 0 : left, false, paid);
+        }
         if (all.isEmpty()) {
             if (asOf == null) asOf = LocalDate.now();
             double assumed = 0;

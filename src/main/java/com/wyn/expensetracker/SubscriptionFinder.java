@@ -60,7 +60,7 @@ final class SubscriptionFinder {
         Pattern.CASE_INSENSITIVE);
     private static final Pattern WEB_ADDRESS = Pattern.compile("\\.(com|ai|io|net|org|co|app|dev|tech|cloud|so)\\b|\\binc\\b", Pattern.CASE_INSENSITIVE);
     /** Shops and rides that have web addresses too. */
-    private static final Set<String> EVERYDAY = Set.of("Groceries", "Fuel", "Eating Out", "Food", "Shopping", "Transport");
+    static final Set<String> EVERYDAY = Set.of("Groceries", "Fuel", "Eating Out", "Food", "Shopping", "Transport");
     /** A repeat within this many days is a double charge, not the next period. */
     private static final int DOUBLE_CHARGE_DAYS = 3;
     /** With mixed purchases at one merchant, two alike prove nothing. */

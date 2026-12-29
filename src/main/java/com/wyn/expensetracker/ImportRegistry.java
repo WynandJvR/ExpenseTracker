@@ -17,10 +17,12 @@ import java.util.*;
  * Remembers what has already been imported so the same statement — or the same
  * transaction appearing in two overlapping statements — is never counted twice.
  *
- * Keeps three things per profile directory:
+ * Keeps these per profile directory:
  *  - statements.txt:   one summary per imported file (hash, period, balances, reconciliation)
  *  - fingerprints.txt: one line per imported transaction fingerprint → import id
  *  - auto_import.txt:  the folder that is scanned for new statements on startup
+ *  - email_export.txt: when an email export was last asked for, then the exports already read
+ *  - email_receipts.txt: emails used as a receipt (with the file it became), or turned down as one
  *  - dismissed.txt:    hashes of files the user removed, so the folder scan doesn't bring them back
  *  - dismissed_fingerprints.txt: transactions of removed imports, so the folder scan doesn't
  *                      bring them back from a second copy (re-downloaded PDF, CSV of the same period)
@@ -71,6 +73,10 @@ public class ImportRegistry {
     private final Map<String, String> fingerprints = new HashMap<>(); // fingerprint -> importId
     private final Set<String> dismissedHashes = new HashSet<>();
     private final Set<String> dismissedFingerprints = new HashSet<>();
+    private final Set<String> emailsRead = new LinkedHashSet<>();
+    private long emailAskedFor;
+    /** Email id to the receipt file made from it, or "" when the user didn't want it. */
+    private final Map<String, String> emailReceipts = new LinkedHashMap<>();
     private String autoImportFolder;
     /** Set when a file exists but couldn't be read: saving would overwrite real history with nothing. */
     private boolean loadFailed;
@@ -182,6 +188,37 @@ public class ImportRegistry {
         this.autoImportFolder = folder == null || folder.isBlank() ? null : folder;
     }
 
+    /** When the user last asked Google for an export (epoch milliseconds), or 0. */
+    long getEmailAskedFor() { return emailAskedFor; }
+
+    /** Downloads made after the first request stay of interest: Google can send an export every month. */
+    void askedForEmail(long when) { if (emailAskedFor == 0) emailAskedFor = when; }
+
+    boolean isEmailRead(String key) { return emailsRead.contains(key); }
+
+    void emailRead(String key) { emailsRead.add(key); }
+
+    /** Reads this export again next time. */
+    void emailUnread(String key) { emailsRead.remove(key); }
+
+    void receiptAttached(String email, String file) { emailReceipts.put(email, file); }
+
+    void receiptDeclined(String email) { emailReceipts.put(email, ""); }
+
+    /** As if this email was never looked at, for when the import it was found for is undone. */
+    void receiptForgotten(String email) { emailReceipts.remove(email); }
+
+    /** The user took this receipt off its payment, so it mustn't come back by itself. */
+    void receiptFileRemoved(String file) { emailReceipts.replaceAll((email, f) -> f.equals(file) ? "" : f); }
+
+    /** Emails that are the receipt of one of {@code ledger}'s payments, and with {@code declined} also those turned down. */
+    Set<String> usedEmails(Collection<Expense> ledger, boolean declined) {
+        Set<String> files = new HashSet<>(), used = new HashSet<>();
+        for (Expense e : ledger) if (e.getReceiptPath() != null) files.add(e.getReceiptPath());
+        emailReceipts.forEach((email, file) -> { if (file.isEmpty() ? declined : files.contains(file)) used.add(email); });
+        return used;
+    }
+
     // ------------------------------------------------------------ fingerprints
 
     /**
@@ -241,6 +278,9 @@ public class ImportRegistry {
         dismissedHashes.clear();
         dismissedFingerprints.clear();
         autoImportFolder = null;
+        emailsRead.clear();
+        emailReceipts.clear();
+        emailAskedFor = 0;
         loadFailed = false;
         for (String line : readLines("statements.txt")) {
             String[] f = line.split("\\|", -1);
@@ -259,6 +299,19 @@ public class ImportRegistry {
         }
         List<String> auto = readLines("auto_import.txt");
         if (!auto.isEmpty()) setAutoImportFolder(auto.get(0).trim());
+        List<String> email = readLines("email_export.txt");
+        if (!email.isEmpty()) {
+            try {
+                emailAskedFor = Long.parseLong(email.get(0).trim());
+            } catch (NumberFormatException e) {
+                System.err.println("Skipping bad email export date: " + email.get(0));
+            }
+            emailsRead.addAll(email.subList(1, email.size()));
+        }
+        for (String line : readLines("email_receipts.txt")) {
+            int bar = line.indexOf('|');
+            if (bar > 0) emailReceipts.put(line.substring(0, bar), line.substring(bar + 1));
+        }
         for (String line : readLines("dismissed.txt")) dismissedHashes.add(line.trim());
         for (String line : readLines("dismissed_fingerprints.txt")) dismissedFingerprints.add(line);
     }
@@ -278,6 +331,12 @@ public class ImportRegistry {
         for (Map.Entry<String, String> e : fingerprints.entrySet()) fp.add(e.getKey() + "\t" + e.getValue());
         writeLines("fingerprints.txt", fp);
         writeLines("auto_import.txt", autoImportFolder == null ? List.of() : List.of(autoImportFolder));
+        List<String> email = new ArrayList<>(List.of(String.valueOf(emailAskedFor)));
+        email.addAll(emailsRead);
+        writeLines("email_export.txt", email);
+        List<String> used = new ArrayList<>();
+        emailReceipts.forEach((id, file) -> used.add(id + "|" + clean(file)));
+        writeLines("email_receipts.txt", used);
         writeLines("dismissed.txt", new ArrayList<>(dismissedHashes));
         writeLines("dismissed_fingerprints.txt", new ArrayList<>(dismissedFingerprints));
     }

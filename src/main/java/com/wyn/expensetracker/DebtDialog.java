@@ -17,10 +17,15 @@ final class DebtDialog {
 
     private DebtDialog() {}
 
-    /** @param editing the debt to change, or null to add one */
-    static void open(SharedState state, Debt editing) {
+    /**
+     * @param editing the debt to change, or null to add one
+     * @return the debt as saved, or null when nothing was
+     */
+    static Debt open(SharedState state, Debt editing) {
         TextField name = new TextField();
+        List<Debt> before = List.copyOf(state.getDebts());
         form(state, editing, name).show(name);
+        return state.getDebts().stream().filter(d -> !before.contains(d)).findFirst().orElse(null);
     }
 
     static FormDialog form(SharedState state, Debt editing, TextField name) {
@@ -33,13 +38,16 @@ final class DebtDialog {
         name.setPromptText("e.g. Car loan");
         principal.setPromptText("e.g. 180000");
         rate.setPromptText("0 if interest-free");
-        term.setPromptText("e.g. 60");
+        term.setPromptText("Empty if there's no fixed term");
         keyword.setPromptText("e.g. VEHICLE FIN 1234");
         if (editing != null) {
             name.setText(editing.getName());
             principal.setText(UIUtils.formatAmountForEdit(editing.getPrincipal()));
             rate.setText(String.valueOf(editing.getAnnualRate()));
-            term.setText(String.valueOf(editing.getTermMonths()));
+            term.setText(editing.hasTerm() ? String.valueOf(editing.getTermMonths()) : "");
+            // These follow from the transactions marked as this loan.
+            principal.setDisable(editing.isFromTransactions());
+            starts.setDisable(editing.isFromTransactions());
             starts.setValue(editing.getStartDate());
             keyword.setText(editing.getPaymentKeyword() == null ? "" : editing.getPaymentKeyword());
             // Only spelled out when it differs from the calculated one, which then follows the other fields.
@@ -54,32 +62,42 @@ final class DebtDialog {
         Runnable preview = () -> {
             Debt terms = terms(principal, rate, term);
             double monthly = terms == null ? 0 : terms.calculateMonthlyPayment();
-            payment.setPromptText(terms == null ? "Calculated for you" : UIUtils.formatAmountForEdit(monthly));
-            cost.setText(terms == null ? "" : UIUtils.fmt(monthly, symbol) + " a month, "
+            payment.setPromptText(terms == null ? "Calculated for you" : !terms.hasTerm() ? "Whenever you can" : UIUtils.formatAmountForEdit(monthly));
+            cost.setText(terms == null || !terms.hasTerm() ? "" : UIUtils.fmt(monthly, symbol) + " a month, "
                 + UIUtils.fmt(Math.max(0, monthly * terms.getTermMonths() - terms.getPrincipal()), symbol) + " interest in total.");
         };
         for (TextField f : List.of(principal, rate, term)) f.textProperty().addListener((obs, was, now) -> preview.run());
         preview.run();
 
-        return new FormDialog(state.getStage(), editing == null ? "Add a debt" : "Edit debt", editing == null ? "Add" : "Save")
+        FormDialog form = new FormDialog(state.getStage(), editing == null ? "Add a debt" : "Edit debt", editing == null ? "Add" : "Save")
             .add(FormDialog.field("Name", name))
             .row(FormDialog.field("Amount borrowed", principal), FormDialog.field("Interest (% a year)", rate))
-            .row(FormDialog.field("Term (months)", term), FormDialog.field("Started", starts))
-            .add(FormDialog.field("Monthly payment (optional)", payment), cost,
-                FormDialog.field("Text on your statement (optional)", keyword), Ui.wrapped(KEYWORD_HELP, "faint-text"))
-            .onSubmit(() -> {
+            .row(FormDialog.field("Term (months, optional)", term), FormDialog.field("Started", starts))
+            .add(FormDialog.field("Monthly payment (optional)", payment), cost);
+        // Payments on a loan made from transactions are marked on the transactions too.
+        if (editing == null || !editing.isFromTransactions()) {
+            form.add(FormDialog.field("Text on your statement (optional)", keyword), Ui.wrapped(KEYWORD_HELP, "faint-text"));
+        }
+        return form.onSubmit(() -> {
                 if (name.getText().isBlank()) return "Give the debt a name.";
                 Debt terms = terms(principal, rate, term);
+                if (terms != null && !terms.hasTerm() && terms.getAnnualRate() > 0) return "A loan with interest needs a term, to work out what is still owed.";
                 if (terms == null) return "Check the amount, interest and term: they need to be numbers above zero (interest can be 0).";
                 if (starts.getValue() == null) return "Choose when it started.";
+                boolean open = payment.getText().isBlank() && !terms.hasTerm();
                 Double monthly = payment.getText().isBlank() ? Double.valueOf(terms.calculateMonthlyPayment())
                     : UIUtils.parseAmount(payment.getText());
-                if (monthly == null || monthly <= 0) return "The monthly payment needs to be an amount, or empty.";
+                if (monthly == null || monthly <= 0 && !open) return "The monthly payment needs to be an amount, or empty.";
 
                 Debt debt = new Debt(editing == null ? UUID.randomUUID().toString().substring(0, 8) : editing.getId(),
                     name.getText().trim(), terms.getPrincipal(), terms.getAnnualRate(), terms.getTermMonths(),
                     starts.getValue(), editing == null ? "MONTHLY" : editing.getPaymentFrequency(), monthly,
                     editing == null ? state.getCurrencyManager().getBaseCurrency() : editing.getCurrency());
+                if (!terms.hasTerm()) {
+                    debt = Debt.withoutTerm(debt.getId(), debt.getName(), debt.getPrincipal(), debt.getStartDate(), debt.getCurrency());
+                    debt.setMonthlyPayment(monthly);
+                    debt.setFromTransactions(editing != null && editing.isFromTransactions());
+                }
                 debt.setPaymentKeyword(keyword.getText());
                 List<Debt> debts = new ArrayList<>(state.getDebts());
                 if (editing == null) debts.add(debt); else debts.set(debts.indexOf(editing), debt);
@@ -95,7 +113,12 @@ final class DebtDialog {
         String percent = rate.getText().replace("%", "").trim();
         Double interest = parsePercent(percent);
         if (borrowed == null || borrowed <= 0 || interest == null || interest < 0
-            || !UIUtils.isPositiveInt(term.getText())) return null;
+            || !term.getText().isBlank() && !UIUtils.isPositiveInt(term.getText())) return null;
+        if (term.getText().isBlank()) {
+            Debt open = Debt.withoutTerm("", "", borrowed, LocalDate.now(), null);
+            open.setAnnualRate(interest);
+            return open;
+        }
         return new Debt("", "", borrowed, interest, Integer.parseInt(term.getText().trim()), LocalDate.now(), "MONTHLY", 0, null);
     }
 
@@ -108,7 +131,7 @@ final class DebtDialog {
 
     static void recordPayment(SharedState state, Debt debt) {
         double usual = debt.getMonthlyPayment() > 0 ? debt.getMonthlyPayment() : debt.calculateMonthlyPayment();
-        TextField amount = new TextField(UIUtils.formatAmountForEdit(usual));
+        TextField amount = new TextField(UIUtils.formatAmountForEdit(usual > 0 ? usual : state.debtStatus(debt).balance));
         DatePicker date = new DatePicker(LocalDate.now());
         TextField note = new TextField();
         new FormDialog(state.getStage(), "Payment towards " + debt.getName(), "Record")

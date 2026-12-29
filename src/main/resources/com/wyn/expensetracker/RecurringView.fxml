@@ -24,7 +24,7 @@
     <VBox fx:id="suggestionBox" visible="false" managed="false"/>
 
     <!-- Like a ledger: the total stands right under the last amount -->
-    <VBox VBox.vgrow="ALWAYS">
+    <VBox VBox.vgrow="ALWAYS" maxHeight="-Infinity">
         <TableView fx:id="recurringTable" styleClass="table-view" VBox.vgrow="ALWAYS" minHeight="120">
             <columns>
                 <TableColumn fx:id="recurringNameColumn" text="Description" prefWidth="220"/>
@@ -49,8 +49,7 @@
         <VBox fx:id="totalBox" styleClass="ledger-total"/>
     </VBox>
 
-    <HBox spacing="8" alignment="CENTER_LEFT">
-        <Region HBox.hgrow="ALWAYS"/>
+    <HBox fx:id="rowButtons" spacing="8" alignment="CENTER_LEFT">
         <Button fx:id="editRecurringButton" text="Edit" styleClass="secondary-button" onAction="#handleEditRecurring"/>
         <Button fx:id="deleteRecurringButton" text="Delete" styleClass="ghost-danger-button" onAction="#handleDeleteRecurring"/>
     </HBox>

@@ -90,7 +90,7 @@ class CalculationAuditRound3Test {
         ProjectionEngine.MonthProjection first = r.monthProjections.get(0);
         assertEquals(50, first.projectedRecurringExpenses, 0.001, "100 box - 50 cashback");
         assertEquals(500, first.projectedVariableExpenses, 0.001);
-        assertEquals(550, first.projectedExpenses, 0.001, "same as the Overview's clamped cell");
+        assertEquals(550, first.projectedExpenses, 0.001, "same as on the Overview");
 
         // A refund series larger than the recurring spend offsets the variable spend.
         RecurringExpense bigCashback = new RecurringExpense(150, "Groceries", start, "Cashback", RecurrenceType.MONTHLY, null);
@@ -101,6 +101,14 @@ class CalculationAuditRound3Test {
         assertEquals(0, first.projectedRecurringExpenses, 0.001);
         assertEquals(450, first.projectedVariableExpenses, 0.001);
         assertEquals(450, first.categoryBreakdown.get("Groceries"), 0.001);
+
+        // Nor is one lost for being in a category nothing else is in.
+        RecurringExpense medical = new RecurringExpense(80, "Health", start, "Medical aid", RecurrenceType.MONTHLY, null);
+        medical.setRefund(true);
+        first = new ProjectionEngine().project(
+            new ProjectionEngine.ProjectionInput(all, List.of(box, medical), Map.of(), 0, Map.of(), cm), now).monthProjections.get(0);
+        assertEquals(520, first.projectedExpenses, 0.001, "500 and 100, less 80");
+        assertTrue(first.optimisticExpenses <= first.projectedExpenses && first.projectedExpenses <= first.pessimisticExpenses);
     }
 
     // ---------------------------------------------------------------- C-R3-4
@@ -129,8 +137,8 @@ class CalculationAuditRound3Test {
             all, List.of(), Map.of(), 0, Map.of(), new CurrencyManager());
         ProjectionEngine engine = new ProjectionEngine();
         YearMonth now = YearMonth.of(2025, 12);
-        assertEquals(engine.project(input, now).currentBalance,
-            engine.project(input, now, cov).currentBalance, 0.001);
+        assertEquals(engine.project(input, now).monthProjections.get(0).projectedExpenses,
+            engine.project(input, now, cov).monthProjections.get(0).projectedExpenses, 0.001);
         assertEquals(AnomalyDetector.detect(all, now, "R", new CurrencyManager()).size(),
             AnomalyDetector.detect(all, now, "R", new CurrencyManager(), cov).size());
     }

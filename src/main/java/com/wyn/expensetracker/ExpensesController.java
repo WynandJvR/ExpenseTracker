@@ -19,7 +19,6 @@ import javafx.util.Duration;
 import java.io.File;
 import java.io.IOException;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
@@ -28,8 +27,7 @@ public class ExpensesController {
 
     @FXML private Label viewSummaryLabel;
     @FXML private TextField searchField;
-    @FXML private ToggleButton scopeMonthToggle;
-    @FXML private ToggleButton scopeAllToggle;
+    @FXML private Label viewTotalLabel;
     @FXML private ComboBox<String> filterKindCombo;
     @FXML private ComboBox<String> filterCategoryCombo;
     @FXML private ComboBox<String> filterTagCombo;
@@ -61,9 +59,9 @@ public class ExpensesController {
     private static final String ALL_CATEGORIES = "All categories";
     private static final String ALL_TAGS = "All tags";
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
-    private static final DateTimeFormatter MONTH_FORMAT = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
 
     private SharedState state;
+    private LoanMenu loanMenu;
     private TransactionActions actions;
     private boolean suppressFilterListener = false;
     private boolean initialized = false;
@@ -71,6 +69,7 @@ public class ExpensesController {
     public void init(SharedState state, TransactionActions actions) {
         this.state = state;
         this.actions = actions;
+        loanMenu = new LoanMenu(state);
         if (initialized) return;
         initialized = true;
         setupTable();
@@ -189,6 +188,12 @@ public class ExpensesController {
                 edit(e);
                 return;
             }
+            if (e.getDebtId() != null) {
+                ContextMenu menu = new ContextMenu();
+                menu.getItems().setAll(loanMenu.items(List.of(e)));
+                menu.show(pill, javafx.geometry.Side.BOTTOM, 0, 4);
+                return;
+            }
             // Part of a bigger selection: change them all, as the highlighted rows suggest.
             List<Expense> selected = selected();
             pickCategory(pill, selected.contains(e) ? selected : List.of(e));
@@ -202,11 +207,21 @@ public class ExpensesController {
                 return;
             }
             boolean missing = TransactionClassifier.UNCATEGORIZED.equals(item);
-            pill.setText(missing ? "Choose category" : item);
+            Expense e = getTableRow() == null ? null : getTableRow().getItem();
+            String loan = e == null ? null : loanText(e);
+            missing &= loan == null;
+            pill.setText(loan != null ? loan : missing ? "Choose category" : item);
             pill.getStyleClass().remove("category-missing");
             if (missing) pill.getStyleClass().add("category-missing");
             setGraphic(pill);
         }
+    }
+
+    /** "Borrowed · Car" or "Pays back · Car"; null when it isn't part of a loan. */
+    private String loanText(Expense e) {
+        if (e.getDebtId() == null) return null;
+        Debt loan = Loans.byId(state, e.getDebtId());
+        return (Loans.cameIn(e) ? "Borrowed" : "Pays back") + (loan == null ? " a loan" : " · " + loan.getName());
     }
 
     private String amountText(Expense e) {
@@ -291,7 +306,14 @@ public class ExpensesController {
         expenseTable.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         expenseTable.getSelectionModel().getSelectedItems().addListener(
             (javafx.collections.ListChangeListener<Expense>) c -> updateSelectionBar());
-        for (TransactionType t : TransactionType.values()) typeButton.getItems().add(typeItem(t));
+        typeButton.getItems().add(new MenuItem()); // rebuilt for the selection; without one it wouldn't open
+        typeButton.setOnShowing(e -> {
+            typeButton.getItems().clear();
+            for (TransactionType t : TransactionType.values()) typeButton.getItems().add(typeItem(t));
+            List<MenuItem> loan = loanMenu.items(selected());
+            if (!loan.isEmpty()) typeButton.getItems().add(new SeparatorMenuItem());
+            typeButton.getItems().addAll(loan);
+        });
         expenseTable.setOnKeyPressed(e -> {
             if (selected().isEmpty()) return;
             if (Shortcuts.isDelete(e)) handleDelete();
@@ -360,8 +382,9 @@ public class ExpensesController {
         if (!occurrences) {
             Menu type = new Menu("Count as");
             for (TransactionType t : TransactionType.values()) type.getItems().add(typeItem(t));
-            menu.getItems().addAll(item("Change category…", this::handleChangeCategory), type,
-                item("Tags…", () -> editTags(rows)));
+            menu.getItems().addAll(item("Change category…", this::handleChangeCategory), type);
+            menu.getItems().addAll(loanMenu.items(rows));
+            menu.getItems().addAll(                item("Tags…", () -> editTags(rows)));
         }
         if (only != null && !PayeeNames.key(only.getDescription()).isEmpty()) {
             menu.getItems().add(item("Rename everywhere…", () -> rename(only)));
@@ -431,7 +454,9 @@ public class ExpensesController {
             receipts == 1 ? "The attached receipt is deleted too, and can't be brought back with Undo."
                 : receipts + " attached receipts are deleted too, and can't be brought back with Undo.", "Delete")) return;
         boolean skipped = rows.stream().allMatch(ExpensesController::isOccurrence);
-        report(actions.delete(rows), skipped ? "Skipped. The rest of the series is kept" : "Deleted " + count(rows.size()));
+        List<String> loans = new Loans(state).endedWithout(rows).stream().filter(Debt::isFromTransactions).map(Debt::getName).toList();
+        report(actions.delete(rows), skipped ? "Skipped. The rest of the series is kept" : "Deleted " + count(rows.size())
+            + (loans.isEmpty() ? "" : ", and " + String.join(", ", loans) + " from Debts"));
     }
 
     @FXML
@@ -484,14 +509,6 @@ public class ExpensesController {
         searchDebounce.setOnFinished(e -> updateFiltering());
         searchField.textProperty().addListener((obs, was, now) -> searchDebounce.playFromStart());
 
-        ToggleGroup scope = new ToggleGroup();
-        scopeMonthToggle.setToggleGroup(scope);
-        scopeAllToggle.setToggleGroup(scope);
-        scope.selectedToggleProperty().addListener((obs, was, now) -> {
-            if (now == null) was.setSelected(true); // one is always selected
-            else filterChanged();
-        });
-
         filterKindCombo.getItems().add(KIND_ALL);
         for (TransactionType t : TransactionType.values()) filterKindCombo.getItems().add(t.toString());
         filterKindCombo.setValue(KIND_ALL);
@@ -527,7 +544,6 @@ public class ExpensesController {
         }
         tagsColumn.setVisible(tagged);
         receiptColumn.setVisible(receipts);
-        scopeMonthToggle.setText(state.getSelectedYearMonth().format(MONTH_FORMAT));
         setFilters(() -> {
             fillChoices(filterCategoryCombo, ALL_CATEGORIES, state.getSortedCategories());
             fillChoices(filterTagCombo, ALL_TAGS, state.getTags().stream().sorted(SharedState.CATEGORY_ORDER).toList());
@@ -546,7 +562,8 @@ public class ExpensesController {
     }
 
     private void updateFiltering() {
-        YearMonth month = scopeAllToggle.isSelected() ? null : state.getSelectedYearMonth();
+        Period period = state.getPeriod();
+        Set<String> paid = state.getRecurringCoverage().coveredRecurringIds;
         String typed = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
         String kind = chosen(filterKindCombo, KIND_ALL);
         String category = chosen(filterCategoryCombo, ALL_CATEGORIES);
@@ -555,7 +572,9 @@ public class ExpensesController {
         Double max = UIUtils.parseAmount(filterMaxAmount.getText());
 
         state.getFilteredData().setPredicate(e ->
-            (month == null || YearMonth.from(e.getDate()).equals(month))
+            period.contains(e.getDate())
+                // A planned bill that's on the statement too is one payment, so it's listed once.
+                && (e.getRecurringId() == null || !paid.contains(e.getRecurringId()))
                 && (kind == null || ofKind(e, kind))
                 && (category == null || category.equals(e.getCategory()))
                 && (tag == null || e.hasTag(tag))
@@ -565,11 +584,11 @@ public class ExpensesController {
 
         boolean filtered = !typed.isEmpty() || kind != null || category != null || tag != null || min != null || max != null;
         Ui.show(clearFiltersButton, filtered);
-        updateSummary(month);
+        updateSummary(period);
         updateShops();
         // A node can only be in one place, so each list gets its own.
-        expenseTable.setPlaceholder(emptyState(filtered, month));
-        shopList.setPlaceholder(emptyState(filtered, month));
+        expenseTable.setPlaceholder(emptyState(filtered, period));
+        shopList.setPlaceholder(emptyState(filtered, period));
     }
 
     private static String chosen(ComboBox<String> combo, String all) {
@@ -591,35 +610,37 @@ public class ExpensesController {
             || e.getTags().stream().anyMatch(t -> t.toLowerCase(Locale.ROOT).contains(typed));
     }
 
-    private Node emptyState(boolean filtered, YearMonth month) {
+    private Node emptyState(boolean filtered, Period period) {
         if (state.getExpenseList().isEmpty()) {
             return Ui.emptyState("No transactions yet", "Import a bank statement, or add one by hand.",
                 Ui.button("Add transaction", "accent-button", () -> TransactionDialog.add(state, actions)));
         }
         if (TransactionClassifier.UNCATEGORIZED.equals(filterCategoryCombo.getValue()) && noOtherFilters()) {
-            return Ui.emptyState("Everything" + (month == null ? "" : " in " + month.format(MONTH_FORMAT)) + " has a category", null,
+            return Ui.emptyState("Everything" + (period.isAll() ? "" : " in " + shown(period)) + " has a category", null,
                 Ui.button("Show all transactions", "secondary-button", this::handleClearFilters));
         }
         if (filtered) {
-            return Ui.emptyState("Nothing matches these filters", month == null ? null : "Try looking in all months.",
+            return Ui.emptyState("Nothing matches these filters", period.isAll() ? null : "Try a longer period, at the top.",
                 Ui.button("Clear filters", "secondary-button", this::handleClearFilters));
         }
-        return Ui.emptyState("No transactions in " + (month == null ? "any month" : month.format(MONTH_FORMAT)), null,
-            Ui.button("Show all time", "secondary-button", () -> scopeAllToggle.setSelected(true)));
+        return Ui.emptyState("No transactions in " + (period.isAll() ? "any month" : shown(period)), null,
+            Ui.button("Show all time", "secondary-button", () -> state.setPeriod(Period.ALL)));
     }
 
-    /** One line describing what's on screen: count, money in and money out. */
-    private void updateSummary(YearMonth month) {
-        double out = 0, in = 0;
-        Set<String> covered = state.getRecurringCoverage().coveredRecurringIds;
-        for (Expense e : state.getFilteredData()) {
-            // Same rules as the Overview: transfers and bills already covered by an import don't count.
-            if (e.isExcluded() || covered.contains(e.getRecurringId())) continue;
-            if (SharedState.isIncomeItem(e)) in += state.toBase(e);
-            else out += state.spendContribution(e);
-        }
-        viewSummaryLabel.setText((month == null ? "All time" : month.format(MONTH_FORMAT)) + " · "
-            + count(state.getFilteredData().size()) + " · " + fmt(in) + " in · " + fmt(out) + " out");
+    /** For the middle of a sentence: a month by name, anything else as "these dates". */
+    private static String shown(Period period) { return period.month() != null ? period.toString() : "these dates"; }
+
+    /** What's on screen: which dates, how many, and what they come to. */
+    private void updateSummary(Period period) {
+        List<Expense> listed = List.copyOf(state.getFilteredData());
+        double in = listed.stream().filter(SharedState::isIncomeItem).mapToDouble(state::toBase).sum();
+        double out = state.netSpend(listed); // as on the Overview
+        List<String> totals = new ArrayList<>();
+        if (in > 0.005) totals.add(fmt(in) + " in");
+        if (out < -0.005) totals.add(fmt(-out) + " refunded"); // only refunds, or mostly
+        else if (out > 0.005 || in <= 0.005) totals.add(fmt(out) + " out");
+        viewSummaryLabel.setText(period + " · " + count(listed.size()));
+        viewTotalLabel.setText(String.join(" · ", totals));
     }
 
     @FXML
@@ -631,7 +652,7 @@ public class ExpensesController {
     @FXML
     private void handleClearFilters() { setFilters(this::resetFilters); }
 
-    /** Nothing is filtered on apart from the category and the month. */
+    /** Nothing is filtered on apart from the category and the dates. */
     private boolean noOtherFilters() {
         return searchField.getText().isBlank() && chosen(filterKindCombo, KIND_ALL) == null && chosen(filterTagCombo, ALL_TAGS) == null
             && filterMinAmount.getText().isBlank() && filterMaxAmount.getText().isBlank();
@@ -648,34 +669,32 @@ public class ExpensesController {
 
     // ======================== OPENED FROM OTHER SCREENS ========================
 
-    /** Opens every uncategorised transaction, across all months, with one line per shop to sort. */
+    /** Opens the uncategorised transactions, with one line per shop to sort. */
     public void showUncategorized() {
-        showCategoryAllTime(TransactionClassifier.UNCATEGORIZED);
+        showCategory(TransactionClassifier.UNCATEGORIZED);
         groupToggle.setSelected(true);
         shopList.getSelectionModel().selectFirst();
         Platform.runLater(shopList::requestFocus); // once the screen has changed
     }
 
-    /** Opens every transaction in {@code category}, across all months. */
-    public void showCategoryAllTime(String category) {
+    /** Opens the transactions in {@code category}, for the dates on show. */
+    public void showCategory(String category) {
         groupToggle.setSelected(false);
         setFilters(() -> {
             resetFilters();
             if (!filterCategoryCombo.getItems().contains(category)) filterCategoryCombo.getItems().add(category);
             filterCategoryCombo.setValue(category);
-            scopeAllToggle.setSelected(true);
         });
         // Group repeat merchants together so one change sorts the whole group.
         sortBy(descriptionColumn, TableColumn.SortType.ASCENDING);
     }
 
-    /** Opens the selected month's income, spending, etc. */
-    public void showTypeThisMonth(TransactionType type) {
+    /** Opens the income, spending, etc. of the dates on show. */
+    public void showType(TransactionType type) {
         groupToggle.setSelected(false);
         setFilters(() -> {
             resetFilters();
             filterKindCombo.setValue(type.toString());
-            scopeMonthToggle.setSelected(true);
         });
         sortBy(dateColumn, TableColumn.SortType.DESCENDING);
     }
@@ -734,8 +753,7 @@ public class ExpensesController {
             showMsg("There's nothing in this view to export.", true);
             return;
         }
-        export(new ArrayList<>(shown), scopeAllToggle.isSelected() ? "expenses-filtered.xlsx"
-            : "expenses-" + state.getSelectedYearMonth() + ".xlsx");
+        export(new ArrayList<>(shown), "expenses " + state.getPeriod().toString().replace('–', '-') + ".xlsx");
     }
 
     private void export(List<Expense> rows, String suggestedName) {
@@ -757,47 +775,17 @@ public class ExpensesController {
 
     // ======================== RECEIPTS ========================
 
-    private static final Set<String> IMAGE_EXTENSIONS = Set.of(
-        ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif");
-
     private void viewReceipt(Expense expense) {
         if (expense.getReceiptPath() == null) return;
-        java.io.File file = actions.receiptFile(expense);
+        File file = actions.receiptFile(expense);
         if (!file.exists()) {
             showMsg("Receipt file not found: " + expense.getReceiptPath(), true);
             return;
         }
-        String name = file.getName().toLowerCase();
-        String ext = name.contains(".") ? name.substring(name.lastIndexOf('.')) : "";
-        if (!IMAGE_EXTENSIONS.contains(ext)) {
-            // Non-image file — open with system default application
-            try {
-                java.awt.Desktop.getDesktop().open(file);
-            } catch (Exception ex) {
-                showMsg("Cannot open file: " + ex.getMessage(), true);
-            }
-            return;
-        }
         try {
-            javafx.scene.image.Image image = new javafx.scene.image.Image(file.toURI().toString(), 600, 800, true, true);
-            javafx.scene.image.ImageView imageView = new javafx.scene.image.ImageView(image);
-            imageView.setPreserveRatio(true);
-            imageView.setFitWidth(600);
-
-            ScrollPane scrollPane = new ScrollPane(imageView);
-            scrollPane.setFitToWidth(true);
-            scrollPane.setPrefSize(640, 700);
-
-            Alert dialog = new Alert(Alert.AlertType.NONE);
-            dialog.initOwner(state.getStage());
-            dialog.setTitle("Receipt - " + (expense.getDescription() != null ? expense.getDescription() : expense.getCategory()));
-            dialog.getDialogPane().setContent(scrollPane);
-            dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
-            dialog.getDialogPane().getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
-            dialog.getDialogPane().setPrefSize(660, 740);
-            dialog.showAndWait();
-        } catch (Exception ex) {
-            showMsg("Error viewing receipt: " + ex.getMessage(), true);
+            ReceiptView.show(state, expense, file);
+        } catch (IOException | RuntimeException ex) {
+            showMsg("Couldn't read the receipt: " + ex.getMessage(), true);
         }
     }
 
@@ -839,6 +827,10 @@ public class ExpensesController {
         e.setReceiptPath(null);
         try {
             state.saveExpenses();
+            if (state.getImportRegistry() != null) {
+                state.getImportRegistry().receiptFileRemoved(was);
+                state.getImportRegistry().save();
+            }
             Toast.show("Receipt removed");
         } catch (IOException ex) {
             e.setReceiptPath(was);

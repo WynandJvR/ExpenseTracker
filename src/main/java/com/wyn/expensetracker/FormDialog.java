@@ -34,6 +34,7 @@ final class FormDialog {
     private final Dialog<ButtonType> dialog = new Dialog<>();
     private final VBox body = new VBox(14);
     private final Label error = Ui.wrapped("", "error-label", "error-message");
+    private final javafx.scene.control.Button submitButton;
     private Supplier<String> onSubmit = () -> null;
 
     FormDialog(Window owner, String title, String submitText) {
@@ -49,7 +50,8 @@ final class FormDialog {
         pane.setPrefWidth(480);
         pane.setContent(new VBox(12, body, error));
         Ui.show(error, false);
-        pane.lookupButton(submit).addEventFilter(ActionEvent.ACTION, e -> {
+        submitButton = (javafx.scene.control.Button) pane.lookupButton(submit);
+        submitButton.addEventFilter(ActionEvent.ACTION, e -> {
             String problem = dateProblem();
             if (problem == null) problem = onSubmit.get();
             if (problem == null) return;
@@ -133,6 +135,12 @@ final class FormDialog {
     FormDialog row(Node... fields) { return add(new HBox(12, fields)); }
 
     FormDialog note(String text) { return add(Ui.wrapped(text, "muted-text")); }
+
+    /** For a question that comes up by itself: Enter, meant for whatever the user was typing, mustn't answer it. */
+    FormDialog withoutEnter() {
+        submitButton.setDefaultButton(false);
+        return this;
+    }
 
     FormDialog width(double w) {
         dialog.getDialogPane().setPrefWidth(w);

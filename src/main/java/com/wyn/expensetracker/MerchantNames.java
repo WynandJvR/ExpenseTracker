@@ -118,7 +118,7 @@ final class MerchantNames {
 
     /** More of the bank's own words, which say how money moved rather than who it went to. */
     private static final java.util.regex.Pattern CHANNEL = java.util.regex.Pattern.compile(
-        "^(fnb app (rtc )?(payment|pmt) (to|from)|payshap (credit|account off-us)|fnb ob pmt|internet pmt to|payment to|fnb app(?= transfer (to|from)\\b))\\s+(?=.*\\p{L}{2})",
+        "^(fnb app (rtc )?(payment|pmt) (to|from)|payshap (credit|account off-us|payment to)|fnb ob pmt|internet pmt to|payment to|fnb app(?= transfer (to|from)\\b))\\s+(?=.*\\p{L}{2})",
         java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern CARD_NUMBER = java.util.regex.Pattern.compile("\\s*\\d{4,6}\\*+\\d{4}.*$");
     /** Anything after a star or an address with a digit in it: "GAMES.EU*7K2P". */
@@ -138,6 +138,30 @@ final class MerchantNames {
             for (int space; (space = clean.lastIndexOf(' ')) > 0 && REFERENCE.matcher(clean.substring(space + 1)).matches(); ) clean = clean.substring(0, space).trim();
             return clean.replaceAll("[^\\p{L}]", "").length() >= 2 && !isOnlyBankWords(clean) ? clean : d.trim();
         });
+    }
+
+    private static final java.util.Set<String> JOINING = java.util.Set.of("to", "of", "on", "at", "in", "and", "the", "for", "from", "de", "van", "der", "den");
+    private static final java.util.Set<String> ABBREVIATIONS = java.util.Set.of("atm", "usa", "uif", "vat", "sa", "za", "eft", "ai", "uk", "eu");
+
+    /** "GREENLEAF MARKET ON LONG" is easier to read as "Greenleaf Market on Long". Text the bank wrote normally stays as it is. */
+    static String withoutCapitals(String name) {
+        if (name.chars().anyMatch(Character::isLowerCase)) return name;
+        StringBuilder out = new StringBuilder();
+        for (String word : name.split("(?<=[\\s/&(\\-])")) {
+            String letters = word.replaceAll("[^\\p{L}]", "").toLowerCase(java.util.Locale.ROOT);
+            // KFC, MTN and AB12 are read letter by letter.
+            boolean code = word.chars().anyMatch(Character::isDigit) || ABBREVIATIONS.contains(letters)
+                || letters.length() <= 3 && !letters.matches(".*[aeiouy].*") && !letters.matches("dr|mr|mrs|st");
+            if (code) out.append(word);
+            else if (out.length() > 0 && JOINING.contains(letters)) out.append(word.toLowerCase(java.util.Locale.ROOT));
+            else {
+                String lower = word.toLowerCase(java.util.Locale.ROOT);
+                int first = 0;
+                while (first < lower.length() && !Character.isLetter(lower.charAt(first))) first++;
+                out.append(first == lower.length() ? lower : lower.substring(0, first) + Character.toUpperCase(lower.charAt(first)) + lower.substring(first + 1));
+            }
+        }
+        return out.toString();
     }
 
     /** Whether the bank put its own words in front, so this isn't something the user typed. */

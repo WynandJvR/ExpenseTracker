@@ -44,6 +44,7 @@ public class ImportController {
     @FXML private Label busyLabel;
     @FXML private VBox resultBox;
     @FXML private Label folderLabel;
+    @FXML private Label emailLabel;
     @FXML private Button scanNowButton;
     @FXML private Button clearFolderButton;
     @FXML private Button deleteImportButton;
@@ -64,11 +65,22 @@ public class ImportController {
     private boolean busy;
     /** Older transactions that got a category in the latest import. */
     private int olderSorted;
+    /** Repayments recognised in the latest import. */
+    private double loanPayments;
     /** Set when import history can't be saved or read; the silent folder scan stops until restart. */
     private boolean autoScanPaused;
     /** path|size|modified of folder files already looked at, so focus scans don't re-read them. */
     private final Set<String> scannedFolderFiles = new HashSet<>();
     private long lastFolderScan;
+    /** The latest import, which the receipts found for it are undone together with. */
+    private Command lastImport;
+    private Set<String> lastImportIds = new HashSet<>();
+    /** Receipts were found, but not attached yet. */
+    private boolean attaching;
+    /** Imports whose payments still have to be looked up in exports read before. */
+    private final Set<String> newImports = new HashSet<>();
+    /** Exports that couldn't be opened, and how often: a file can be locked for a moment, but not worth trying forever. */
+    private final Map<String, Integer> emailFailures = new HashMap<>();
     private boolean focusListenerInstalled;
     private Runnable onReviewUncategorized = () -> {};
     private java.util.function.Consumer<java.time.YearMonth> onImported = ym -> {};
@@ -155,6 +167,11 @@ public class ImportController {
         registry.load();
         state.setImportRegistry(registry);
         scannedFolderFiles.clear();
+        newImports.clear();
+        emailFailures.clear();
+        lastImport = null;
+        lastImportIds = new HashSet<>();
+        attaching = false;
         autoScanPaused = registry.isLoadFailed() || state.getStorage().isExpenseSaveBlocked();
         if (registry.isLoadFailed()) {
             showMsg("Your import history couldn't be read (the file may be locked by OneDrive or antivirus). "
@@ -168,6 +185,7 @@ public class ImportController {
 
         refreshRows();
         updateFolderUi();
+        updateEmailUi();
         resultBox.getChildren().clear();
         resultBox.setVisible(false);
         resultBox.setManaged(false);
@@ -175,13 +193,16 @@ public class ImportController {
         if (!focusListenerInstalled && state.getStage() != null) {
             focusListenerInstalled = true;
             state.getStage().focusedProperty().addListener((obs, was, focused) -> {
-                if (focused && System.currentTimeMillis() - lastFolderScan > FOCUS_RESCAN_MILLIS) {
-                    scanFolder(false);
-                }
+                if (!focused) return;
+                if (System.currentTimeMillis() - lastFolderScan > FOCUS_RESCAN_MILLIS) scanFolder(false);
+                scanEmail(Set.of()); // the user may be back from downloading it
             });
         }
         // Pick up statements saved into the folder since the app last ran.
-        Platform.runLater(() -> scanFolder(false));
+        Platform.runLater(() -> {
+            scanFolder(false);
+            scanEmail(Set.of());
+        });
     }
 
     /**
@@ -296,7 +317,7 @@ public class ImportController {
             .sorted(Comparator.comparing(File::getName)).collect(Collectors.toList());
         List<File> mail = interactive ? files.stream().filter(MailReader::isMail).toList() : List.of();
         if (supported.isEmpty()) {
-            if (!mail.isEmpty()) findReceipts(mail);
+            if (!mail.isEmpty()) findReceipts(mail, null, true);
             else if (interactive) showMsg("Those files aren't bank statements (PDF, CSV, OFX or QIF) or exported email (ZIP or MBOX).", true);
             return;
         }
@@ -341,13 +362,21 @@ public class ImportController {
                     }
                 }
             }
+            Set<String> before = importIds();
             try {
                 commit(prepared, interactive);
             } finally {
                 setBusy(false);
             }
             // Receipts are matched to payments, so email dropped along with statements waits for them.
-            if (!mail.isEmpty() && importErrorLabel.getText().isEmpty()) findReceipts(mail);
+            Set<String> added = importIds();
+            added.removeAll(before);
+            if (!mail.isEmpty() && importErrorLabel.getText().isEmpty()) {
+                newImports.addAll(added); // earlier exports are looked at afterwards
+                findReceipts(mail, null, true);
+            } else {
+                scanEmail(added);
+            }
         });
         task.setOnFailed(e -> {
             busyLabel.textProperty().unbind();
@@ -359,67 +388,206 @@ public class ImportController {
         t.start();
     }
 
-    /** Looks through exported email for receipts of payments that don't have one yet. */
-    private void findReceipts(List<File> mail) {
-        ExpenseManager managerAtStart = state.getManager();
-        List<Expense> waiting = ReceiptMatcher.waiting(managerAtStart.getExpenses());
-        if (waiting.isEmpty()) {
-            showMsg("There are no payments that need a receipt. Import your bank statements first.", true);
+    // ------------------------------------------------------------ receipts from email
+
+    /** Opens Google's export page in the user's browser. The download is picked up by {@link #scanEmail}. */
+    @FXML
+    private void handleGetEmail() {
+        registry.askedForEmail(System.currentTimeMillis());
+        saveRegistryQuietly();
+        updateEmailUi();
+        EmailExport.openPage(e -> Platform.runLater(() -> {
+            UIUtils.copyToClipboard(EmailExport.PAGE);
+            showMsg("Couldn't open your browser. The link is copied, so you can paste it there: " + EmailExport.PAGE, true);
+        }));
+    }
+
+    private void updateEmailUi() {
+        emailLabel.setText(registry.getEmailAskedFor() == 0
+            ? "Opens Google's export page with only your mail picked. Click Next step, then Create export. The app never signs in to your email."
+            : "On Google's page: Next step, then Create export (monthly for a year saves doing this again). Google emails you when it's ready. "
+                + "Download it, come back here, and the receipts are added by themselves.");
+    }
+
+    private Set<String> importIds() {
+        return state.getManager().getExpenses().stream().map(Expense::getImportId).filter(Objects::nonNull)
+            .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    /**
+     * Reads exported email that has arrived since the last look. Exports read before are only opened
+     * again for the payments of new imports, whose receipts may be in there too.
+     */
+    private void scanEmail(Set<String> added) {
+        newImports.addAll(added);
+        if (registry == null || busy || attaching || autoScanPaused) return;
+        String folder = registry.getAutoImportFolder();
+        List<File> found = EmailExport.find(EmailExport.downloads(), registry.getEmailAskedFor(), folder == null ? null : new File(folder));
+        List<File> unread = found.stream().filter(f -> !registry.isEmailRead(EmailExport.key(f)))
+            .filter(f -> emailFailures.getOrDefault(EmailExport.key(f), 0) < 3).toList();
+        if (!unread.isEmpty()) {
+            findReceipts(unread, null, false);
             return;
         }
+        if (newImports.isEmpty()) return;
+        Set<String> imports = new HashSet<>(newImports); // typed-in payments have no import, which Set.copyOf can't look up
+        newImports.clear();
+        // An export can't hold receipts for payments made after it.
+        LocalDate first = state.getManager().getExpenses().stream().filter(e -> imports.contains(e.getImportId()))
+            .map(Expense::getDate).min(Comparator.naturalOrder()).orElse(LocalDate.now());
+        List<File> useful = found.stream().filter(f -> !LocalDate.ofInstant(java.time.Instant.ofEpochMilli(f.lastModified()),
+            java.time.ZoneId.systemDefault()).isBefore(first)).toList();
+        if (!useful.isEmpty()) findReceipts(useful, imports, false);
+    }
+
+    /**
+     * Looks through exported email for receipts of payments that don't have one yet.
+     *
+     * @param imports     only for payments of these imports; null for all
+     * @param interactive whether the user chose the files, and so wants to hear when nothing came of it
+     */
+    private void findReceipts(List<File> mail, Set<String> imports, boolean interactive) {
+        ExpenseManager managerAtStart = state.getManager();
+        ImportRegistry registryAtStart = registry;
+        List<Expense> waiting = ReceiptMatcher.waiting(managerAtStart.getExpenses()).stream()
+            .filter(e -> imports == null || imports.contains(e.getImportId())).toList();
+        if (waiting.isEmpty()) {
+            // Not marked as read: there may be payments to match once a statement is in.
+            if (interactive) showMsg("There are no payments that need a receipt. Import your bank statements first.", true);
+            return;
+        }
+        Map<File, String> keys = new HashMap<>();
+        for (File f : mail) keys.put(f, EmailExport.key(f));
+        // What the user turned down before is only offered again when they bring the file themselves.
+        Set<String> used = registry.usedEmails(managerAtStart.getExpenses(), !interactive);
         java.time.LocalDate since = waiting.stream().map(Expense::getDate).min(Comparator.naturalOrder()).orElseThrow().minusDays(7);
         ReceiptMatcher matcher = new ReceiptMatcher(state.getCurrencyManager());
         int[] emails = {0};
-        List<String> unreadable = new ArrayList<>();
+        List<String> unreadable = new ArrayList<>(), read = new ArrayList<>();
         Task<List<ReceiptMatcher.Match>> task = new Task<>() {
             @Override
             protected List<ReceiptMatcher.Match> call() {
-                List<ReceiptMatcher.Candidate> receipts = new ArrayList<>();
+                List<ReceiptMatcher.Candidate> receipts = new ArrayList<>(), taken = new ArrayList<>();
                 for (File f : mail) {
                     updateMessage("Looking for receipts in " + f.getName() + "…");
                     try {
                         emails[0] += MailReader.read(f, new MailReader.Wanted(since, ReceiptMatcher::isReceipt), email -> {
                             ReceiptMatcher.Candidate c = matcher.candidate(email, ImportController::pdfWords);
-                            if (c != null && matcher.isUseful(c, waiting)) receipts.add(c);
+                            if (c != null && matcher.isUseful(c, waiting)) (used.contains(c.id()) ? taken : receipts).add(c);
                         });
+                        read.add(keys.get(f));
                     } catch (IOException e) {
                         unreadable.add("Couldn't read all of " + shortName(f) + ": " + e.getMessage());
                     }
                 }
-                return matcher.match(waiting, receipts);
+                return matcher.match(waiting, receipts, taken);
             }
         };
-        showMsg("", false);
+        if (interactive) showMsg("", false);
         setBusy(true);
         busyLabel.textProperty().bind(task.messageProperty());
         task.setOnFailed(e -> {
             busyLabel.textProperty().unbind();
             setBusy(false);
+            keys.values().forEach(key -> emailFailures.merge(key, 1, Integer::sum));
             showMsg("Couldn't read that email file: " + task.getException().getMessage(), true);
         });
         task.setOnSucceeded(e -> {
             busyLabel.textProperty().unbind();
             setBusy(false);
-            if (state.getManager() != managerAtStart) return; // another profile was opened meanwhile
+            if (state.getManager() != managerAtStart || registry != registryAtStart) { // another profile was opened meanwhile
+                scanEmail(Set.of());
+                return;
+            }
+            read.forEach(registryAtStart::emailRead);
+            for (String key : keys.values()) if (!read.contains(key)) emailFailures.merge(key, 1, Integer::sum);
+            saveRegistryQuietly();
             List<ReceiptMatcher.Match> found = task.getValue();
             if (!unreadable.isEmpty()) showMsg(String.join("\n", unreadable), true);
-            else if (emails[0] == 0) showMsg("There's no email in that file. Use the zip from Google Takeout, or an .mbox file.", true);
+            else if (found.isEmpty() && !interactive) {
+                if (imports == null) Toast.show("Read your exported email, but found no new receipts");
+            } else if (emails[0] == 0) showMsg("There's no email in that file. Use the zip from Google Takeout, or an .mbox file.", true);
             else if (found.isEmpty()) showMsg("Read " + String.format(Locale.ENGLISH, "%,d", emails[0]) + " emails, but found no receipts for payments that don't have one yet.", false);
-            if (!found.isEmpty()) Platform.runLater(() -> ReceiptsDialog.form(state, found, this::attachReceipts).show(null));
+            // Only what could be wrong is worth a question.
+            List<ReceiptMatcher.Match> sure = found.stream().filter(ReceiptMatcher.Match::sure).toList();
+            List<ReceiptMatcher.Match> unsure = found.stream().filter(m -> !m.sure()).toList();
+            boolean allRead = read.size() == keys.size(); // a locked file is tried again when the user comes back
+            attaching = true;
+            whenNoDialogIsOpen(() -> {
+                if (state.getManager() != managerAtStart || registry != registryAtStart) return;
+                attaching = false;
+                String problem = sure.isEmpty() ? null : attachReceipts(sure);
+                if (problem != null) {
+                    showMsg(problem, true);
+                    for (String key : read) {
+                        registry.emailUnread(key);
+                        emailFailures.merge(key, 1, Integer::sum);
+                    }
+                    saveRegistryQuietly();
+                }
+                if (!unsure.isEmpty()) ask(unsure);
+                if (allRead && problem == null && !newImports.isEmpty()) scanEmail(Set.of()); // statements that came in meanwhile
+            });
         });
         Thread thread = new Thread(task, "find-receipts");
         thread.setDaemon(true);
         thread.start();
     }
 
+    /** Attaching replaces transactions, which would pull them out from under a form that's open on one. */
+    private void whenNoDialogIsOpen(Runnable action) {
+        boolean open = javafx.stage.Window.getWindows().stream()
+            .anyMatch(w -> w instanceof javafx.stage.Stage s && s != state.getStage() && s.isShowing() && s.getOwner() != null);
+        javafx.animation.PauseTransition wait = new javafx.animation.PauseTransition(javafx.util.Duration.millis(open ? 500 : 1));
+        wait.setOnFinished(e -> Platform.runLater(() -> { // a dialog can't be shown from within an animation
+            if (open) whenNoDialogIsOpen(action); else action.run();
+        }));
+        wait.play();
+    }
+
+    private void ask(List<ReceiptMatcher.Match> unsure) {
+        ImportRegistry asked = registry;
+        ReceiptsDialog.form(state, unsure, this::attachReceipts).show(null);
+        if (registry != asked) return;
+        Set<String> attached = registry.usedEmails(state.getManager().getExpenses(), false);
+        for (ReceiptMatcher.Match m : unsure) if (!attached.contains(m.id())) registry.receiptDeclined(m.id());
+        saveRegistryQuietly();
+    }
+
+    /** Receipts of the latest import are undone together with it; those of earlier payments are a step of their own. */
     private String attachReceipts(List<ReceiptMatcher.Match> chosen) {
+        List<ReceiptMatcher.Match> ofImport = chosen.stream().filter(m -> lastImportIds.contains(m.payment().getImportId())).toList();
+        List<ReceiptMatcher.Match> earlier = chosen.stream().filter(m -> !lastImportIds.contains(m.payment().getImportId())).toList();
         int waiting = ReceiptMatcher.waiting(state.getManager().getExpenses()).size();
-        TransactionActions.Result r = new TransactionActions(state).attachReceipts(chosen);
+        boolean changed = false, joined = false;
+        for (List<ReceiptMatcher.Match> part : List.of(ofImport, earlier)) {
+            if (part.isEmpty()) continue;
+            TransactionActions.Result r = new TransactionActions(state).attachReceipts(part);
+            if (!r.ok()) return r.error();
+            changed |= r.changed();
+            if (part == ofImport && r.changed()) joined = joinImport(part);
+        }
+        if (!changed) return "These payments have changed since the email was read. Import it again.";
         // Payments changed while the email was being read are left alone.
         int attached = waiting - ReceiptMatcher.waiting(state.getManager().getExpenses()).size();
-        if (r.ok() && !r.changed()) return "These payments have changed since the email was read. Import it again.";
-        if (r.ok()) state.confirmWithUndo("Attached " + attached + " receipt" + (attached == 1 ? "" : "s"));
-        return r.error();
+        String done = "Attached " + attached + " receipt" + (attached == 1 ? "" : "s");
+        if (joined) Toast.show(done); // Undo would take the import back too, or only some of the receipts
+        else state.confirmWithUndo(done);
+        return null;
+    }
+
+    /** Undoing an import takes its receipts with it, without turning them down: importing it again finds them again. */
+    private boolean joinImport(List<ReceiptMatcher.Match> attached) {
+        ImportRegistry reg = registry;
+        Command joined = state.getManager().joinLast(lastImport, new Command() {
+            @Override public void execute() {}
+            @Override public void undo() { // steps are undone last to first, so this comes after everything else
+                attached.forEach(m -> reg.receiptForgotten(m.id()));
+                saveRegistryQuietly();
+            }
+        });
+        if (joined != null) lastImport = joined;
+        return joined != null;
     }
 
     /** The first pages of a PDF as text; "" if it can't be read. */
@@ -458,11 +626,12 @@ public class ImportController {
             Map<Expense, String> older = categoriesForUncategorized(state);
             older.values().retainAll(new HashSet<>(state.getCategories())); // one the user deleted stays gone
             for (Expense e : all) {
-                if (!e.isRefund() || !Set.of(TransactionClassifier.UNCATEGORIZED, TransactionClassifier.PAYMENTS).contains(e.getCategory())) continue;
-                String bought = TransactionClassifier.refundedCategory(e.getAmount(), e.getDate(),
-                    java.util.stream.Stream.concat(all.stream(), state.getManager().getExpenses().stream()));
+                String bought = refundedCategory(state, e, java.util.stream.Stream.concat(all.stream(), manager.getExpenses().stream()));
                 if (bought != null) e.setCategory(bought);
             }
+            loanPayments = new Loans(state).recognise(all);
+            Map<Expense, String> olderWere = new java.util.IdentityHashMap<>();
+            older.keySet().forEach(e -> olderWere.put(e, e.getCategory()));
             olderSorted = older.size();
             java.util.stream.Stream.concat(all.stream().map(Expense::getCategory), older.values().stream()).distinct()
                 .filter(c -> !state.getCategories().contains(c)).toList().forEach(state.getCategories()::add);
@@ -475,7 +644,7 @@ public class ImportController {
                     saveRegistryQuietly(); // also on redo, so a restart doesn't re-import it
                 }
                 @Override public void undo() {
-                    older.keySet().forEach(e -> TransactionType.recategorize(e, TransactionClassifier.UNCATEGORIZED));
+                    olderWere.forEach(TransactionType::recategorize);
                     for (Expense e : all) manager.removeExpense(e);
                     // Undo marks the files dismissed so the folder scan doesn't re-import them; a
                     // rollback after a failed save doesn't (the file should be retried later).
@@ -488,6 +657,8 @@ public class ImportController {
             };
             try {
                 manager.executeCommand(cmd);
+                lastImport = cmd;
+                lastImportIds = new HashSet<>(fingerprints.keySet());
             } catch (Exception ex) {
                 showMsg("Couldn't import: " + ex.getMessage(), true);
                 return;
@@ -545,6 +716,12 @@ public class ImportController {
                 + "  (transfers between your own accounts are left out)");
             totals.getStyleClass().add("muted-text");
             resultBox.getChildren().add(totals);
+        }
+
+        if (imported > 0 && loanPayments > 0) {
+            Label paid = new Label(fmt(loanPayments) + " of it paid back loans, so it came off what you owe.");
+            paid.getStyleClass().add("muted-text");
+            resultBox.getChildren().add(paid);
         }
 
         List<StatementImporter.Prepared> seen = prepared.stream().filter(p -> p.problem == null && p.skippedWholeFile && !p.dismissed).toList();
@@ -1082,12 +1259,24 @@ public class ImportController {
         return found.size();
     }
 
-    /** What the user's rules, then the built-in merchant list, make of the uncategorised transactions. */
+    /** The category of what was returned, for a refund that hasn't a real one of its own; null when that isn't certain. */
+    private static String refundedCategory(SharedState state, Expense e, java.util.stream.Stream<Expense> ledger) {
+        if (!e.isRefund() || !Set.of(TransactionClassifier.UNCATEGORIZED, TransactionClassifier.PAYMENTS).contains(e.getCategory())) return null;
+        if (state.getCategorizationRules().categorize(e.getDescription()) != null) return null; // the user has decided
+        return TransactionClassifier.refundedCategory(e.getAmount(), e.getDate(), ledger);
+    }
+
+    /** What the user's rules, then the built-in merchant list, make of the uncategorised transactions, and what refunds were for. */
     static Map<Expense, String> categoriesForUncategorized(SharedState state) {
         CategorizationRules rules = state.getCategorizationRules();
         Map<Expense, String> found = new java.util.IdentityHashMap<>();
         for (Expense expense : state.getManager().getExpenses()) {
             if (expense.getRecurringId() != null || expense.isExcluded()) continue;
+            String bought = refundedCategory(state, expense, state.getManager().getExpenses().stream());
+            if (bought != null) {
+                found.put(expense, bought);
+                continue;
+            }
             if (!TransactionClassifier.UNCATEGORIZED.equals(expense.getCategory())) continue;
             String category = rules.categorize(expense.getDescription(), c -> TransactionClassifier.fits(expense, c));
             if (category == null && !expense.isIncome()) category = TransactionClassifier.builtInCategory(expense.getDescription());

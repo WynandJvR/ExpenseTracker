@@ -246,7 +246,8 @@ public class FileStorage {
                             escapeCsv(expense.getCategory()) + "," +
                             expense.getDate() + "," +
                             escapeCsv(expense.getDescription()) + "," +
-                            "REGULAR," + importId + excludedFlag + incomeFlag + refundFlag + tagsFlag + currencyFlag + receiptFlag);
+                            "REGULAR," + importId + excludedFlag + incomeFlag + refundFlag + tagsFlag + currencyFlag + receiptFlag
+                            + (expense.getDebtId() != null ? "," + escapeCsv("DEBT:" + expense.getDebtId()) : ""));
                 }
             }
         });
@@ -345,6 +346,7 @@ public class FileStorage {
                                 else if (parts[i].startsWith("TAGS:")) parseTags(exp, parts[i]);
                                 else if (parts[i].startsWith("CUR:")) exp.setCurrency(parts[i].substring(4));
                                 else if (parts[i].startsWith("RCPT:")) exp.setReceiptPath(parts[i].substring(5));
+                                else if (parts[i].startsWith("DEBT:")) exp.setDebtId(parts[i].substring(5));
                             }
                             expenses.add(exp);
                         } else {
@@ -1011,7 +1013,8 @@ public class FileStorage {
                     d.getPaymentFrequency() + "," +
                     d.getMonthlyPayment() + "," +
                     (d.getCurrency() != null ? d.getCurrency() : "") + "," +
-                    escapeCsv(d.getPaymentKeyword()));
+                    escapeCsv(d.getPaymentKeyword()) + "," +
+                    (d.isFromTransactions() ? "BORROWED" : d.hasTerm() ? "" : "NO_TERM"));
             }
         });
     }
@@ -1042,6 +1045,15 @@ public class FileStorage {
                             paymentFrequency, monthlyPayment, currency);
                         // Optional trailing field (added later): payment keyword.
                         if (parts.length >= 10) debt.setPaymentKeyword(parts[9]);
+                        // Later still: a loan without a fixed term, and whether it follows from the transactions.
+                        String kind = parts.length >= 11 ? parts[10] : "";
+                        if (!kind.isEmpty()) {
+                            double typed = monthlyPayment;
+                            debt = Debt.withoutTerm(id, name, principal, startDate, currency);
+                            debt.setMonthlyPayment(typed);
+                            debt.setPaymentKeyword(parts[9]);
+                            debt.setFromTransactions("BORROWED".equals(kind));
+                        }
                         debts.add(debt);
                     }
                 } catch (Exception e) {

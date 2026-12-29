@@ -134,27 +134,42 @@ public class MainController {
     /** Links that take the user from one screen to the right place on another. */
     private void linkScreens() {
         Runnable reviewUncategorized = () -> {
-            navExpenses.setSelected(true);
+            openForAllTime();
             expensesController.showUncategorized();
         };
         dashboardController.setNavigation(reviewUncategorized, () -> navImport.setSelected(true));
         dashboardController.setOnOpenCheckup(() -> navCheckup.setSelected(true));
+        dashboardController.setOnOpenDebts(() -> navDebts.setSelected(true));
         recurringController.setOnOpenCheckup(() -> navCheckup.setSelected(true));
         checkupController.setOnGoToImport(() -> navImport.setSelected(true));
         dashboardController.setOnSelectMonth(state::setSelectedYearMonth);
         dashboardController.setOnShowCategory(category -> {
             navExpenses.setSelected(true);
-            expensesController.showCategoryAllTime(category);
+            expensesController.showCategory(category);
+        });
+        dashboardController.setOnSortPayments(() -> {
+            openForAllTime();
+            expensesController.showCategory(TransactionClassifier.PAYMENTS);
         });
         dashboardController.setOnShowType(type -> {
             navExpenses.setSelected(true);
-            expensesController.showTypeThisMonth(type);
+            expensesController.showType(type);
         });
         importTabController.setOnReviewUncategorized(reviewUncategorized);
         importTabController.setOnImported(latest -> {
             // Show the newest imported month right away (unless it's in the future).
-            if (latest != null && !latest.isAfter(YearMonth.now())) state.setSelectedYearMonth(latest);
+            if (latest != null && !latest.isAfter(YearMonth.now()) && !state.getPeriod().contains(latest)) state.setSelectedYearMonth(latest);
         });
+    }
+
+    /** What the user was looking at before a link opened the transactions of all time; put back when they leave. */
+    private Period before;
+
+    private void openForAllTime() {
+        Period was = state.getPeriod();
+        state.setPeriod(Period.ALL);
+        navExpenses.setSelected(true);
+        before = was.isAll() ? null : was;
     }
 
     private void initScreens() {
@@ -164,6 +179,7 @@ public class MainController {
         importTabController.init(state);
         checkupController.init(state);
         analyticsController.init(state);
+        analyticsController.setOnTabChange(this::showPicker);
         debtsTabController.init(state);
         settingsController.init(state);
     }
@@ -210,11 +226,21 @@ public class MainController {
         });
     }
 
+    /** Only where the dates change what is shown. */
+    private void showPicker() {
+        periodPicker.setVisible(current != null && current.monthly && (!current.name.equals("analytics") || analyticsController.followsDates()));
+    }
+
     private void open(View view) {
+        if (before != null && current != view) {
+            Period was = before;
+            before = null;
+            if (state.getPeriod().isAll()) state.setPeriod(was); // unless they chose other dates since
+        }
         current = view;
         state.setCurrentViewName(view.name);
         for (View v : views) Ui.show(v.node, v == view);
-        periodPicker.setVisible(view.monthly);
+        showPicker();
         view.refreshIfStale();
         UIUtils.animateViewFadeIn(view.node);
     }
@@ -379,7 +405,7 @@ public class MainController {
     }
 
     private boolean handleAltKey(KeyEvent event) {
-        if (!current.monthly) return false;
+        if (!periodPicker.isVisible()) return false;
         return switch (event.getCode()) {
             case LEFT -> run(() -> periodPicker.step(-1));
             case RIGHT -> run(() -> periodPicker.step(1));
@@ -393,7 +419,7 @@ public class MainController {
             {Shortcuts.command("N"), "Add a transaction"},
             {Shortcuts.command("F"), "Search transactions"},
             {Shortcuts.command("Z") + "   " + Shortcuts.redo(), "Undo / redo"},
-            {Shortcuts.alt("←") + "   " + Shortcuts.alt("→"), "Previous / next month"},
+            {Shortcuts.alt("←") + "   " + Shortcuts.alt("→"), "Earlier / later dates"},
             {Shortcuts.command("1") + " – " + Shortcuts.command("7"), "Open a screen, in sidebar order"},
             {Shortcuts.command(","), "Settings"},
             {Shortcuts.command("E"), "Export to Excel"},
@@ -475,8 +501,7 @@ public class MainController {
         try {
             Map<String, String> uiState = new HashMap<>();
             uiState.put("activeView", state.getCurrentViewName());
-            uiState.put("analyticsTab", String.valueOf(analyticsController.getSelectedTabIndex()));
-            uiState.put("chartPeriod", state.getChartPeriod());
+            uiState.put("analyticsPage", String.valueOf(analyticsController.getSelectedTabIndex()));
             uiState.put("expenseSort", expensesController.getSortState());
             // Persist the last floating bounds (not the maximized ones) so un-maximizing
             // after a restore lands on a real size.
@@ -500,12 +525,11 @@ public class MainController {
         Map<String, String> uiState = state.getStorage().loadUIState();
         String open = uiState.getOrDefault("activeView", "dashboard");
         views.stream().filter(v -> v.name.equals(open)).findFirst().ifPresent(v -> v.nav.setSelected(true));
-        if (uiState.containsKey("analyticsTab")) {
+        if (uiState.containsKey("analyticsPage")) {
             try {
-                analyticsController.selectTab(Integer.parseInt(uiState.get("analyticsTab")));
+                analyticsController.selectTab(Integer.parseInt(uiState.get("analyticsPage")));
             } catch (NumberFormatException e) { /* stale value */ }
         }
-        if (uiState.containsKey("chartPeriod")) state.setChartPeriod(uiState.get("chartPeriod"));
         expensesController.applySortState(uiState.get("expenseSort"));
     }
 

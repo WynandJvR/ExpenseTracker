@@ -185,12 +185,12 @@
 
 .secondary-button { /* default look */ }
 
-.ghost-button, .nav-arrow, .today-button {
+.ghost-button {
     -fx-background-color: transparent;
     -fx-border-color: transparent;
     -fx-text-fill: -c-text-2;
 }
-.ghost-button:hover, .nav-arrow:hover, .today-button:hover {
+.ghost-button:hover {
     -fx-background-color: -c-surface-2;
     -fx-text-fill: -c-text;
 }
@@ -209,7 +209,7 @@
 }
 .ghost-danger-button:hover { -fx-background-color: -c-bad-soft; }
 
-/* Segmented control (This month / All time) */
+/* Segmented control (This month / Dates / All time) */
 .segmented { -fx-spacing: 0; }
 .segment {
     -fx-background-radius: 0;
@@ -218,6 +218,7 @@
     -fx-background-color: -c-surface-2;
 }
 .segment-first { -fx-background-radius: 8 0 0 8; -fx-border-radius: 8 0 0 8; }
+.segment-middle { -fx-border-width: 1 1 1 0; }
 .segment-last  { -fx-background-radius: 0 8 8 0; -fx-border-radius: 0 8 8 0; -fx-border-width: 1 1 1 0; }
 .segment:selected { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; -fx-border-color: -c-accent; }
 
@@ -328,6 +329,7 @@
     -fx-text-fill: -c-text-3;
     -fx-font-size: 12px;
     -fx-alignment: center-left;
+    -fx-padding: 0 4; /* with the header's own, as wide as the cells'. The sort arrow would cover the label otherwise. */
 }
 .table-view .column-header .arrow { -fx-background-color: -c-text-3; }
 .table-row-cell {
@@ -471,9 +473,6 @@
 .chart-legend-item { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 .chart-legend-item-symbol { -fx-background-radius: 3; -fx-padding: 5; }
 .custom-chart-legend { -fx-background-color: transparent; }
-.chart-pie-label { -fx-fill: -c-text-2; -fx-font-size: 12px; }
-.chart-pie-label-line { -fx-stroke: -c-border-strong; }
-.chart-pie { -fx-border-color: -c-surface; -fx-border-width: 2; }
 .chart-bar { -fx-background-radius: 4 4 0 0; }
 .chart-series-line { -fx-stroke-width: 2px; }
 .chart-empty-title { -fx-text-fill: -c-text-2; -fx-font-size: 14px; -fx-font-weight: 700; }
@@ -490,7 +489,6 @@
 .projection-header { -fx-spacing: 6; }
 .projection-period-label { -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 700; }
 .projection-method-label { -fx-text-fill: -c-text-3; -fx-font-size: 12px; }
-.projection-trend-label { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
 
 /* =====================================================================
    Progress bars
@@ -603,6 +601,13 @@
 /* Months with transactions are bright; empty ones are faint. */
 .month-cell { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text-3; -fx-min-width: 64; }
 .month-cell-data { -fx-text-fill: -c-text; -fx-font-weight: 700; }
+.period-arrow:disabled { -fx-opacity: 0.35; }
+.period-year { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 700; -fx-background-radius: 6; -fx-padding: 3 10; }
+.period-year:hover { -fx-background-color: -c-surface-3; }
+.period-preset { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text; -fx-background-radius: 6; -fx-padding: 6 12; -fx-alignment: center-left; }
+.period-preset:hover { -fx-background-color: -c-surface-3; }
+.period-preset-selected, .period-preset-selected:hover { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; }
+.popover-line { -fx-background-color: -c-border; -fx-min-width: 1; -fx-pref-width: 1; }
 .month-cell-selected, .month-cell-selected:hover { -fx-background-color: -c-accent-strong; -fx-text-fill: white; }
 
 .icon-button { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-text-2; -fx-min-width: 34; -fx-min-height: 34; -fx-padding: 6; }
@@ -770,15 +775,16 @@
 /* Budget vs actual: budget = neutral reference, actual = green / red when over */
 .budget-chart .default-color0.chart-bar { -fx-bar-fill: -c-text-3; }
 .budget-chart .default-color1.chart-bar { -fx-bar-fill: -c-good; }
-.budget-chart .chart-bar.actual-over { -fx-bar-fill: -c-bad; }
 .budget-chart .default-color0.chart-legend-item-symbol { -fx-background-color: -c-text-3; }
 .budget-chart .default-color1.chart-legend-item-symbol { -fx-background-color: -c-good; }
 
-/* Cumulative spending: actual (blue) vs budget (dashed amber) */
-.cumulative-chart .default-color0.chart-series-line { -fx-stroke: -c-series-in; }
-.cumulative-chart .default-color1.chart-series-line { -fx-stroke: -c-warn; -fx-stroke-dash-array: 8 4; }
+/* How the month adds up: this month (blue), the one before (grey), budget (dashed amber) */
+.cumulative-chart .default-color0.chart-series-line { -fx-stroke: -c-series-in; -fx-stroke-width: 2.5; }
+.cumulative-chart .default-color1.chart-series-line { -fx-stroke: -c-text-3; }
+.cumulative-chart .default-color2.chart-series-line { -fx-stroke: -c-warn; -fx-stroke-dash-array: 8 4; }
 .cumulative-chart .default-color0.chart-legend-item-symbol { -fx-background-color: -c-series-in; }
-.cumulative-chart .default-color1.chart-legend-item-symbol { -fx-background-color: -c-warn; }
+.cumulative-chart .default-color1.chart-legend-item-symbol { -fx-background-color: -c-text-3; }
+.cumulative-chart .default-color2.chart-legend-item-symbol { -fx-background-color: -c-warn; }
 
 /* Year over year: selected year (blue) vs previous (grey) */
 .yoy-chart .default-color0.chart-series-line { -fx-stroke: -c-series-in; }
@@ -786,34 +792,24 @@
 .yoy-chart .default-color0.chart-line-symbol { -fx-background-color: -c-series-in; -fx-background-radius: 4; -fx-padding: 4; }
 .yoy-chart .default-color1.chart-line-symbol { -fx-background-color: -c-text-3; -fx-background-radius: 4; -fx-padding: 4; }
 
-/* Recurring vs one-time (pie) and recurring vs variable (projected categories) */
-.split-pie .default-color0.chart-pie { -fx-pie-color: -c-cat-6; }
-.split-pie .default-color1.chart-pie { -fx-pie-color: -c-series-in; }
+/* Next month by category: bills, then everything else */
 .proj-category-chart .default-color0.chart-bar { -fx-bar-fill: -c-cat-6; }
 .proj-category-chart .default-color1.chart-bar { -fx-bar-fill: -c-series-in; }
 .proj-category-chart .default-color0.chart-legend-item-symbol { -fx-background-color: -c-cat-6; }
 .proj-category-chart .default-color1.chart-legend-item-symbol { -fx-background-color: -c-series-in; }
 
-/* Projected outlook: income, spending, net savings, then dashed optimistic / pessimistic bands */
+/* Forecast against what happened: income (or forecast), spending, then the dashed range */
 .outlook-chart .default-color0.chart-series-line { -fx-stroke: -c-series-in; -fx-stroke-width: 2.5; }
 .outlook-chart .default-color1.chart-series-line { -fx-stroke: -c-series-out; -fx-stroke-width: 2.5; }
-.outlook-chart .default-color2.chart-series-line { -fx-stroke: -c-cat-6; -fx-stroke-width: 2.5; }
-.outlook-chart .default-color3.chart-series-line { -fx-stroke: -c-good; -fx-stroke-dash-array: 8 4; -fx-opacity: 0.7; }
-.outlook-chart .default-color4.chart-series-line { -fx-stroke: -c-bad; -fx-stroke-dash-array: 8 4; -fx-opacity: 0.7; }
+.outlook-chart .default-color2.chart-series-line,
+.outlook-chart .default-color3.chart-series-line { -fx-stroke: -c-text-3; -fx-stroke-width: 1.5; -fx-stroke-dash-array: 6 5; }
 .outlook-chart .chart-line-symbol { -fx-background-radius: 4; -fx-padding: 4; }
 .outlook-chart .default-color0.chart-line-symbol { -fx-background-color: -c-series-in; }
 .outlook-chart .default-color1.chart-line-symbol { -fx-background-color: -c-series-out; }
-.outlook-chart .default-color2.chart-line-symbol { -fx-background-color: -c-cat-6; }
-.outlook-chart .default-color3.chart-line-symbol { -fx-background-color: -c-good; -fx-opacity: 0.6; }
-.outlook-chart .default-color4.chart-line-symbol { -fx-background-color: -c-bad; -fx-opacity: 0.6; }
-.outlook-chart .default-color3.chart-legend-item-symbol {
-    -fx-background-color: transparent; -fx-border-color: -c-good; -fx-border-style: dashed; -fx-border-width: 2;
-}
-.outlook-chart .default-color4.chart-legend-item-symbol {
-    -fx-background-color: transparent; -fx-border-color: -c-bad; -fx-border-style: dashed; -fx-border-width: 2;
-}
+.outlook-chart .default-color2.chart-line-symbol,
+.outlook-chart .default-color3.chart-line-symbol { -fx-background-color: -c-text-3; -fx-padding: 2; }
 
-/* Balance trajectory: pessimistic (red), expected (blue), optimistic (green) */
+/* Left over: low (red), expected (blue), high (green) */
 .projection-area-chart .default-color0.chart-series-area-line { -fx-stroke: -c-bad; -fx-stroke-width: 2; }
 .projection-area-chart .default-color1.chart-series-area-line { -fx-stroke: -c-series-in; -fx-stroke-width: 2; }
 .projection-area-chart .default-color2.chart-series-area-line { -fx-stroke: -c-good; -fx-stroke-width: 2; }
@@ -824,32 +820,23 @@
 .projection-area-chart .default-color1.chart-legend-item-symbol { -fx-background-color: -c-series-in; }
 .projection-area-chart .default-color2.chart-legend-item-symbol { -fx-background-color: -c-good; }
 
-.projection-trend-label.trend-up   { -fx-text-fill: -c-bad; }
-.projection-trend-label.trend-down { -fx-text-fill: -c-good; }
-.projection-trend-label.trend-flat { -fx-text-fill: -c-text-2; }
-
 /* Debts */
 
 .table-row-cell:paid { -fx-background-color: -c-good-soft; }
 .card-titled-pane { -fx-padding: 0; }
 
 /* === Dialogs & calendar === */
-.cal-month-label { -fx-text-fill: -c-text; -fx-font-size: 18px; -fx-font-weight: bold; }
-.cal-weekday { -fx-text-fill: -c-text-2; -fx-font-size: 12px; -fx-font-weight: bold; }
-.cal-day {
-    -fx-background-color: -c-good-soft; -fx-background-radius: 4;
-    -fx-border-color: -c-border; -fx-border-width: 1; -fx-border-radius: 4;
-}
-.cal-day.cal-negative { -fx-background-color: -c-bad-soft; }
-.cal-day.cal-today { -fx-border-color: -c-accent; -fx-border-width: 2; }
-.cal-day-number { -fx-text-fill: -c-text; -fx-font-size: 12px; -fx-font-weight: bold; }
-.cal-today .cal-day-number { -fx-text-fill: -c-accent; }
-.cal-dot { -fx-font-size: 8px; }
-.cal-dot-in { -fx-text-fill: -c-good; }
-.cal-dot-out { -fx-text-fill: -c-bad; }
-.cal-more { -fx-text-fill: -c-text-2; -fx-font-size: 8px; }
-.cal-balance { -fx-text-fill: -c-text-2; -fx-font-size: 9px; }
-.cal-balance.cal-balance-negative { -fx-text-fill: -c-bad; }
+.cal-weekday { -fx-text-fill: -c-text-3; -fx-font-size: 12px; -fx-padding: 0 0 0 8; }
+.cal-day { -fx-background-color: -c-surface-2; -fx-background-radius: 8; -fx-border-color: transparent; -fx-border-radius: 8; -fx-min-height: 84; -fx-padding: 7 8; }
+.cal-day.clickable:hover { -fx-border-color: -c-border-strong; }
+.cal-day.clickable:focused { -fx-border-color: -c-accent; }
+.cal-day.cal-today { -fx-border-color: -c-accent; }
+.cal-day-number { -fx-text-fill: -c-text-2; -fx-font-size: 12px; }
+.cal-today .cal-day-number { -fx-text-fill: -c-accent; -fx-font-weight: 700; }
+.cal-amount { -fx-font-size: 13px; -fx-font-weight: 700; }
+.cal-out { -fx-text-fill: -c-text; }
+.cal-in { -fx-text-fill: -c-good; }
+.cal-due { -fx-text-fill: -c-warn; -fx-font-weight: 400; -fx-font-size: 12px; }
 
 .tag-chip { -fx-background-radius: 16; -fx-border-radius: 16; -fx-padding: 4 12; }
 .tag-chip:selected { -fx-background-color: -c-accent-strong; -fx-text-fill: white; -fx-border-color: transparent; }
@@ -884,3 +871,19 @@
 .filter-toggle:selected { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; -fx-border-color: -c-accent; }
 .shop-list .list-cell { -fx-padding: 9 14; -fx-border-color: transparent transparent -c-border transparent; }
 .shop-list .list-cell:empty { -fx-border-color: transparent; -fx-background-color: transparent; }
+
+/* What the transactions on show come to */
+.summary-total { -fx-text-fill: -c-text; -fx-font-size: 14px; -fx-font-weight: 700; }
+.segment-small { -fx-padding: 4 10; -fx-font-size: 12px; }
+
+/* Categories by month */
+.amount-grid { -fx-padding: 6 0 0 0; }
+.grid-cell { -fx-font-size: 12px; -fx-padding: 7 6; -fx-border-color: transparent transparent -c-border transparent; }
+.grid-head { -fx-text-fill: -c-text-3; }
+.grid-name { -fx-font-size: 13px; }
+.grid-none { -fx-text-fill: -c-text-3; }
+.grid-average { -fx-text-fill: -c-text-2; }
+.grid-total { -fx-font-weight: 700; }
+.grid-sum { -fx-font-weight: 700; -fx-border-color: transparent; }
+.grid-cell.clickable:hover { -fx-background-color: -c-surface-3; }
+.grid-cell.clickable:focused { -fx-background-color: -c-surface-3; }

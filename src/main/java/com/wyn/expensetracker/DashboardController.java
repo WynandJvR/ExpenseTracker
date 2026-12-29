@@ -9,6 +9,8 @@ import javafx.scene.chart.XYChart;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -26,17 +28,19 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-/** The Overview: how the month is going, what needs attention, and what's coming up. */
+/** The Overview: how the month (or any other period) is going, what needs attention, and what's coming up. */
 public class DashboardController {
 
-    private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
     /** How far ahead "Coming up" looks. */
     private static final int UPCOMING_DAYS = 14;
     private static final int MAX_UPCOMING = 6;
     /** Notes shown before "Show more". */
-    private static final int MAX_NOTES = 3;
+    private static final int MAX_NOTES = 2;
+    /** Shops listed before "Show all". */
+    private static final int MAX_ROWS = 12;
+    private static final int MAX_CHART_MONTHS = 12;
     /** A daily allowance is only honest while the transactions are this recent. */
     private static final int FRESH_DAYS = 7;
 
@@ -60,6 +64,9 @@ public class DashboardController {
     @FXML private GridPane mainGrid;
     @FXML private VBox categoryBars;
     @FXML private Label categorySummaryLabel;
+    @FXML private ToggleButton byCategory;
+    @FXML private ToggleButton byShop;
+    @FXML private Label trendTitle;
     @FXML private BarChart<String, Number> trendChart;
     @FXML private VBox upcomingCard;
     @FXML private Label upcomingSummaryLabel;
@@ -78,9 +85,12 @@ public class DashboardController {
     private Consumer<String> onShowCategory = c -> {};
     private Consumer<TransactionType> onShowType = t -> {};
     private Runnable onOpenCheckup = () -> {};
+    private Runnable onOpenDebts = () -> {};
+    private Runnable onSortPayments = () -> {};
     private Consumer<YearMonth> onSelectMonth = ym -> {};
     private String summaryText = "";
     private boolean showAllNotes = false;
+    private boolean showAll = false;
     private boolean initialized = false;
 
     public void init(SharedState state) {
@@ -92,14 +102,21 @@ public class DashboardController {
         welcomeBox.getChildren().setAll(Ui.emptyState("Welcome",
             "Import a bank statement and everything is sorted into categories for you.",
             Ui.button("Import statements", "accent-button", () -> onGoToImport.run())));
-        card(kpiInValue, "Salary and other payments into your account this month. Refunds and transfers from your own "
+        card(kpiInValue, "Salary and other payments into your account. Refunds and transfers from your own "
             + "accounts don't count as income.\nClick to see them.", () -> onShowType.accept(TransactionType.INCOME));
-        card(kpiOutValue, "What you spent this month, after refunds. Money moved to your own accounts or savings "
+        card(kpiOutValue, "What you spent, after refunds. Money moved to your own accounts or savings "
             + "pockets isn't spending, so it's left out.\nClick to see it.", () -> onShowType.accept(TransactionType.SPENDING));
-        card(kpiNetValue, "Money in minus money out for the month.\nClick to change your budgets and expected income.",
+        card(kpiNetValue, "Money in minus money out.\nClick to change your budgets and expected income.",
             this::handlePlan);
         card(kpiBalanceValue, "The closing balance on your most recent imported statement.\nClick to see your imports.",
             () -> onGoToImport.run());
+        ToggleGroup view = new ToggleGroup();
+        byCategory.setToggleGroup(view);
+        byShop.setToggleGroup(view);
+        view.selectedToggleProperty().addListener((obs, was, now) -> {
+            if (now == null) was.setSelected(true); // one is always selected
+            else if (was != null && this.state != null) updateSpending();
+        });
         Ui.responsive(kpiGrid, 190, 4);
         Ui.responsive(mainGrid, 380, 2);
         Ui.responsive(extrasGrid, 300, 3);
@@ -126,13 +143,18 @@ public class DashboardController {
     /** Lets a click on a month in the trend chart switch the whole app to that month. */
     public void setOnSelectMonth(Consumer<YearMonth> select) { onSelectMonth = select; }
 
-    /** Opens the Transactions screen filtered to one category, across all months. */
+    /** Opens the Transactions screen filtered to one category, for the same dates. */
     public void setOnShowCategory(Consumer<String> showCategory) { onShowCategory = showCategory; }
+
+    /** Opens every transaction that is only known as a payment, to give them categories. */
+    void setOnSortPayments(Runnable sort) { onSortPayments = sort; }
 
     /** Opens the Check-up screen. */
     public void setOnOpenCheckup(Runnable open) { onOpenCheckup = open; }
 
-    /** Opens the month's income or spending on the Transactions screen. */
+    public void setOnOpenDebts(Runnable open) { onOpenDebts = open; }
+
+    /** Opens the income or spending of these dates on the Transactions screen. */
     public void setOnShowType(Consumer<TransactionType> showType) { onShowType = showType; }
 
     /** Plain-text summary of the headline numbers, for "copy as text". */
@@ -150,17 +172,18 @@ public class DashboardController {
             return;
         }
 
-        YearMonth ym = state.getSelectedYearMonth();
+        Period period = state.getPeriod();
         // Future months also include scheduled bills and typical spending.
-        List<Expense> items = state.monthItemsWithProjection(ym);
+        List<Expense> items = state.itemsIn(period);
         // Same source of truth as Analytics.
         Map<String, Double> byCategory = state.spendByCategory(items);
         double spent = byCategory.values().stream().mapToDouble(Double::doubleValue).sum();
 
-        updateHeadline(ym, items, spent);
-        updateAttention(ym, byCategory, spent);
-        updateCategories(ym, byCategory, spent);
-        updateTrendChart(ym);
+        updateHeadline(period, items, spent);
+        updateAttention(period, byCategory, spent);
+        showAll = false;
+        updateSpending();
+        updateTrendChart(period);
         updateUpcoming();
         updateGoals();
         updateDebts();
@@ -169,19 +192,19 @@ public class DashboardController {
 
     // ======================== HEADLINE NUMBERS ========================
 
-    private void updateHeadline(YearMonth ym, List<Expense> items, double spent) {
-        double income = state.incomeForMonth(ym);
-        double actualIn = state.actualIncome(ym);
+    private void updateHeadline(Period period, List<Expense> items, double spent) {
+        YearMonth ym = period.month();
+        double income = state.incomeIn(period);
         double left = income - spent;
-        boolean projected = ym.isAfter(YearMonth.now()) || (!state.monthHasImportedData(ym) && actualIn <= 0);
+        boolean projected = ym != null && (ym.isAfter(YearMonth.now()) || !state.monthHasImportedData(ym) && state.actualIncome(ym) <= 0);
 
         kpiInValue.setText(fmt(income));
-        long payments = state.expensesInMonth(ym).stream().filter(SharedState::isIncomeItem).count();
+        long payments = items.stream().filter(e -> SharedState.isIncomeItem(e) && !state.isPaidByImport(e)).count();
         kpiInSub.setText(payments > 0 ? payments + " payment" + (payments == 1 ? "" : "s") + " received"
             : income > 0 ? "Expected, not on a statement yet" : "Nothing received");
 
-        kpiOutValue.setText(fmt(spent));
-        kpiOutSub.setText(comparison(ym, items, spent, projected));
+        kpiOutValue.setText(signed(spent));
+        kpiOutSub.setText(ym != null ? comparison(ym, items, spent, projected) : pace(period, items, spent));
 
         kpiNetValue.setText(signed(left));
         colour(kpiNetValue, left >= 0 ? "kpi-good" : "kpi-bad");
@@ -194,13 +217,45 @@ public class DashboardController {
         kpiBalanceSub.setText(latest == null ? "Shown once you import a statement"
             : "On " + latest.coverageEnd().format(DAY) + (latest.account != null ? " · " + latest.account : ""));
 
-        int statements = registry == null ? 0 : registry.getStatements().size();
-        overviewSubtitle.setText((projected ? "Projected from expected income, scheduled bills and typical spending. " : "")
-            + (statements == 0 ? "Import a bank statement to see where your money goes."
-                : "Based on " + statements + " imported statement" + (statements == 1 ? "" : "s") + "."));
-
-        summaryText = ym.format(MONTH) + "\nMoney in: " + fmt(income) + "\nMoney out: " + fmt(spent)
+        overviewSubtitle.setText(subtitle(period, items, spent, projected, registry == null ? 0 : registry.getStatements().size()));
+        summaryText = period + "\nMoney in: " + fmt(income) + "\nMoney out: " + signed(spent)
             + "\nLeft over: " + signed(left) + (latest == null ? "" : "\nBalance: " + signed(latest.closingBalance)) + "\n";
+    }
+
+    private String subtitle(Period period, List<Expense> items, double spent, boolean projected, int statements) {
+        if (period.month() == null) {
+            LocalDate today = LocalDate.now();
+            List<LocalDate> days = items.stream().filter(e -> e.getRecurringId() == null && !e.getDate().isAfter(today)).map(Expense::getDate).sorted().toList();
+            LocalDate known = state.knownUntil();
+            long planned = items.stream().filter(e -> e.getRecurringId() != null && e.getDate().isAfter(known) && state.countsAsSpend(e)).count();
+            return days.isEmpty() ? "Nothing on these dates." : days.size() + " transaction" + (days.size() == 1 ? "" : "s")
+                + " from " + days.get(0).format(DAY) + " to " + days.get(days.size() - 1).format(DAY)
+                + (planned == 0 ? "." : ", and " + planned + " planned payment" + (planned == 1 ? "" : "s") + " since then.");
+        }
+        String expected = "";
+        if (period.month().equals(YearMonth.now()) && state.currentProjection().dataMonthsAvailable >= 3) {
+            ProjectionEngine.ThisMonth end = state.currentProjection().thisMonth;
+            if (end != null && end.knownUntil() != null && end.end().expected() > spent) {
+                expected = "On course to spend about " + fmt(Math.rint(end.end().expected())).replaceFirst("[.,]00$", "") + " this month. ";
+            }
+        }
+        if (expected.isEmpty() && projected) expected = "Projected from expected income, scheduled bills and typical spending. ";
+        return expected + (statements == 0 ? "Import a bank statement to see where your money goes."
+            : "Based on " + statements + " imported statement" + (statements == 1 ? "" : "s") + ".");
+    }
+
+    /** What a longer period comes to in a month, or a shorter one in a day. */
+    private String pace(Period period, List<Expense> items, double spent) {
+        if (spent <= 0) return "After refunds";
+        List<YearMonth> months = state.fullMonths(period);
+        if (months.size() >= 2) {
+            Map<YearMonth, Double> byMonth = state.netSpendByMonth(items);
+            return "About " + fmt(months.stream().mapToDouble(m -> byMonth.getOrDefault(m, 0.0)).average().orElse(0)) + " a month";
+        }
+        if (!period.canStep()) return "After refunds";
+        LocalDate today = LocalDate.now(), end = period.to().isAfter(today) ? today : period.to();
+        long days = ChronoUnit.DAYS.between(period.from(), end) + 1;
+        return days < 2 ? "After refunds" : "About " + fmt(spent / days) + " a day over " + days + " days";
     }
 
     /** Against last month: the same days of it when this month isn't over. */
@@ -224,17 +279,17 @@ public class DashboardController {
     }
 
     private String leftOverNote(YearMonth ym, List<Expense> items, double income, double spent) {
-        if (income <= 0) return spent > 0 ? "No income this month" : "";
+        if (income <= 0) return spent > 0 ? "No money came in" : "";
         LocalDate today = LocalDate.now();
         boolean fresh = items.stream().anyMatch(e -> e.getRecurringId() == null
             && !e.getDate().isAfter(today) && e.getDate().isAfter(today.minusDays(FRESH_DAYS)));
-        if (ym.equals(YearMonth.now()) && fresh) {
+        if (YearMonth.now().equals(ym) && fresh) {
             double bills = state.upcomingBills(today.plusDays(1), ym.atEndOfMonth()).stream().mapToDouble(state::toBase).sum();
             double perDay = safePerDay(income, spent, bills, ym.lengthOfMonth() - today.getDayOfMonth() + 1);
             if (perDay > 0) return fmt(perDay) + " a day until month end" + (bills > 0 ? ", after bills" : "");
             if (income >= spent) return "Already spoken for by " + fmt(bills) + " in bills";
         }
-        return income >= spent ? String.format("You kept %.0f%% of what came in", (income - spent) / income * 100)
+        return income >= spent ? String.format("You kept %.0f%% of what came in", Math.min(1, (income - spent) / income) * 100)
             : "You spent more than came in";
     }
 
@@ -251,19 +306,20 @@ public class DashboardController {
     // ======================== NEEDS ATTENTION ========================
 
     /** One list of everything worth acting on, the most useful first. The card is hidden when there's nothing. */
-    private void updateAttention(YearMonth ym, Map<String, Double> byCategory, double spent) {
+    private void updateAttention(Period period, Map<String, Double> byCategory, double spent) {
         List<Node> notes = new ArrayList<>();
-        addOverBudget(notes, byCategory);
+        if (period.month() != null) addOverBudget(notes, byCategory); // budgets are for a month
         addCheckup(notes);
+        addLoans(notes);
         addUncategorized(notes);
         addStatementProblems(notes);
         double payments = byCategory.getOrDefault(TransactionClassifier.PAYMENTS, 0.0);
         if (spent > 0 && payments / spent > 0.2) {
-            notes.add(Ui.notice("info", String.format("%.0f%% of this month's spending is just “Payments”", payments / spent * 100),
+            notes.add(Ui.notice("info", String.format("%.0f%% of this spending is just “Payments”", payments / spent * 100),
                 "Give the regular ones a category (rent, internet…) and the rest follow automatically.",
-                Ui.button("Review", "secondary-button", () -> onShowCategory.accept(TransactionClassifier.PAYMENTS))));
+                Ui.button("Review", "secondary-button", () -> onSortPayments.run())));
         }
-        for (Anomaly a : anomaliesToShow(state, ym)) {
+        for (Anomaly a : period.month() == null ? List.<Anomaly>of() : anomaliesToShow(state, period.month())) {
             notes.add(Ui.notice(a.getSeverity() > 0.6 ? "warn" : "info", a.getMessage(), null,
                 Ui.button("Dismiss", "ghost-button", () -> dismiss(a))));
         }
@@ -307,6 +363,15 @@ public class DashboardController {
             Ui.button("Check-up", "secondary-button", () -> onOpenCheckup.run())));
     }
 
+    private void addLoans(List<Node> notes) {
+        List<Loans.Suggestion> found = Loans.suggestions(state);
+        if (found.isEmpty()) return;
+        boolean borrowed = found.stream().anyMatch(Loans.Suggestion::borrowed);
+        notes.add(Ui.notice("info", found.size() == 1 ? "One transaction looks like a loan" : found.size() + " transactions look like loans",
+            borrowed ? "Borrowed money isn't income. Say yes or no, and the totals follow." : "Say yes, and they come off what you owe.",
+            Ui.button("Check", "secondary-button", () -> onOpenDebts.run())));
+    }
+
     private void addUncategorized(List<Node> notes) {
         long n = state.getManager().getExpenses().stream()
             .filter(e -> e.getRecurringId() == null && !e.isExcluded())
@@ -345,53 +410,141 @@ public class DashboardController {
         // imports that pay them (and not flag rent day as a spike every month).
         List<Anomaly> anomalies = AnomalyDetector.detect(new ArrayList<>(state.getExpenseList()), ym,
             state.getCurrencySymbol(), state.getCurrencyManager(), state.getRecurringCoverage());
-        anomalies.removeIf(a -> a.getExpense() != null || state.getDismissedAnomalyKeys().contains(a.getDismissKey()));
+        anomalies.removeIf(a -> a.getExpense() != null || state.getDismissedAnomalyKeys().contains(a.getDismissKey())
+            // A new category is something the user just did, not news.
+            || a.getType() == Anomaly.AnomalyType.NEW_CATEGORY
+            || a.getType() == Anomaly.AnomalyType.SPENDING_SPIKE && isBillDay(state, a.getDate()));
         return anomalies;
+    }
+
+    /** Whether most of that day's spending was payments that come back regularly, like rent on the 1st. */
+    private static boolean isBillDay(SharedState state, LocalDate day) {
+        Set<Expense> repeating = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Checkup.Item item : state.getCheckup().repeating()) repeating.addAll(item.payment().charges());
+        double all = 0, bills = 0;
+        for (Expense e : state.getExpenseList()) {
+            if (!e.getDate().equals(day) || !state.countsAsSpend(e)) continue;
+            all += state.toBase(e);
+            if (repeating.contains(e)) bills += state.toBase(e);
+        }
+        return bills > all / 2;
     }
 
     // ======================== CATEGORIES ========================
 
-    /** Horizontal bars, largest first, each with its share and (when set) its budget. */
-    private void updateCategories(YearMonth ym, Map<String, Double> byCategory, double total) {
-        Map<String, Double> budgets = state.getBudgets();
+    private void updateSpending() {
+        Period period = state.getPeriod();
+        List<Expense> items = state.itemsIn(period);
+        categoryBars.getChildren().clear();
+        if (byShop.isSelected()) updateShops(period, items); else updateCategories(period, items);
+        if (categoryBars.getChildren().isEmpty()) {
+            categoryBars.getChildren().add(Ui.label("No spending on these dates.", "empty-state-hint"));
+        }
+    }
+
+    /** Horizontal bars, largest first, each with its share and, for one month, its budget. */
+    private void updateCategories(Period period, List<Expense> items) {
+        Map<String, Double> byCategory = state.spendByCategory(items);
+        double total = byCategory.values().stream().mapToDouble(v -> Math.max(0, v)).sum();
+        YearMonth ym = period.month();
+        Map<String, Double> budgets = ym == null ? Map.of() : state.getBudgets();
         double budgeted = 0, budgetedSpend = 0;
         for (Map.Entry<String, Double> b : budgets.entrySet()) {
             if (b.getValue() == null) continue;
             budgeted += b.getValue();
-            budgetedSpend += byCategory.getOrDefault(b.getKey(), 0.0);
+            budgetedSpend += Math.max(0, byCategory.getOrDefault(b.getKey(), 0.0));
         }
         double left = budgeted - budgetedSpend;
-        categorySummaryLabel.setText(budgeted <= 0 ? ""
+        UsualSpend usual = ym == null ? null : UsualSpend.of(state, ym, LocalDate.now());
+        setCategorySummary(budgeted <= 0 ? againstUsual(usual)
             : left >= 0 ? fmt(left) + " of " + fmt(budgeted) + " budget left"
             : fmt(-left) + " over your " + fmt(budgeted) + " budget");
 
         List<Map.Entry<String, Double>> largestFirst = byCategory.entrySet().stream()
-            .filter(e -> e.getValue() > 0.005)
+            .filter(e -> Math.abs(e.getValue()) > 0.005) // below zero when more came back than went out
             .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
             .toList();
-        categoryBars.getChildren().clear();
-        if (largestFirst.isEmpty()) {
-            categoryBars.getChildren().add(Ui.label("No spending recorded for this month.", "empty-state-hint"));
-            return;
-        }
+        if (largestFirst.isEmpty()) return;
+        List<YearMonth> months = ym == null ? state.fullMonths(period) : List.of();
+        Map<YearMonth, Map<String, Double>> byMonth = months.size() < 2 ? Map.of() : state.netSpendByMonthAndCategory(items);
         double max = largestFirst.get(0).getValue();
-        for (Map.Entry<String, Double> e : largestFirst) {
-            categoryBars.getChildren().add(categoryRow(ym, e.getKey(), e.getValue(), total, max,
-                Objects.requireNonNullElse(budgets.get(e.getKey()), 0.0)));
+        for (Map.Entry<String, Double> e : showAll ? largestFirst : largestFirst.subList(0, Math.min(MAX_ROWS, largestFirst.size()))) {
+            VBox row = categoryRow(period, e.getKey(), e.getValue(), total, max,
+                Objects.requireNonNullElse(budgets.get(e.getKey()), 0.0), usual);
+            if (months.size() >= 2) {
+                double average = months.stream().mapToDouble(m -> byMonth.getOrDefault(m, Map.of()).getOrDefault(e.getKey(), 0.0)).average().orElse(0);
+                if (average >= 0.5) row.getChildren().add(Ui.label("About " + fmt(average) + " a month", "bar-note"));
+            }
+            categoryBars.getChildren().add(row);
+        }
+        if (!showAll && largestFirst.size() > MAX_ROWS) categoryBars.getChildren().add(showAllButton(largestFirst.size()));
+    }
+
+    private void setCategorySummary(String text) {
+        categorySummaryLabel.setText(text);
+        Ui.show(categorySummaryLabel, !text.isEmpty());
+    }
+
+    /** The same spending by who it went to: "how much rent did I pay this year" even when rent has no category of its own. */
+    private void updateShops(Period period, List<Expense> items) {
+        setCategorySummary("");
+        record Row(Shop shop, double total) {}
+        List<Row> rows = Shop.group(items.stream().filter(e -> state.countsAsSpend(e) || SharedState.isRefundCredit(e)).toList()).stream()
+            .map(shop -> new Row(shop, shop.rows().stream().mapToDouble(state::spendContribution).sum()))
+            .filter(r -> Math.abs(r.total()) > 0.005).sorted(Comparator.comparingDouble(Row::total).reversed()).toList();
+        if (rows.isEmpty()) return;
+        double total = rows.stream().mapToDouble(r -> Math.max(0, r.total())).sum(), max = rows.get(0).total();
+        for (Row r : showAll ? rows : rows.subList(0, Math.min(MAX_ROWS, rows.size()))) {
+            int times = r.shop().rows().size();
+            String name = state.title(r.shop().latest()), category = r.shop().category();
+            VBox row = Ui.barRow(name, signed(r.total()), share(r.total(), total), r.total() / max, null);
+            row.getChildren().add(Ui.label(r.total() < 0 ? MORE_CAME_BACK : (times == 1 ? "Once, on " + r.shop().latest().getDate().format(DAY) : times + " payments, "
+                + fmt(r.total() / times) + " on average") + (category == null || category.equals(name) ? "" : " · " + category), "bar-note"));
+            Ui.clickable(row, () -> DrillDownDialog.show(state, name, r.shop().rows()));
+            HoverTip.install(row, "Click to see them");
+            categoryBars.getChildren().add(row);
+        }
+        if (!showAll && rows.size() > MAX_ROWS) {
+            categoryBars.getChildren().add(showAllButton(rows.size()));
         }
     }
 
-    private VBox categoryRow(YearMonth ym, String category, double spent, double total, double max, double budget) {
+    private javafx.scene.control.Button showAllButton(int count) {
+        return Ui.button("Show all " + count, "ghost-button", () -> {
+            showAll = true;
+            updateSpending();
+        });
+    }
+
+    private String againstUsual(UsualSpend usual) {
+        if (usual == null || usual.totalUsual() <= 0) return "";
+        double change = usual.totalChange();
+        return Math.abs(change) < 0.05 * usual.totalUsual() ? "About what you usually spend"
+            : fmt(Math.abs(change)) + (change > 0 ? " more" : " less") + " than usual";
+    }
+
+    private static final String MORE_CAME_BACK = "More came back than you spent: a refund for something bought earlier";
+
+    /** Its part of everything spent; a refund isn't a part of that. */
+    private static String share(double amount, double total) { return amount <= 0 ? "" : String.format("%.0f%%", amount / total * 100); }
+
+    private VBox categoryRow(Period period, String category, double spent, double total, double max, double budget,
+                             UsualSpend usual) {
         // Relative to the budget when there is one, otherwise to the largest category.
         double used = budget > 0 ? spent / budget : 0;
         String fill = budget <= 0 ? null : used > 1 ? "bar-fill-over" : used >= 0.8 ? "bar-fill-near" : "bar-fill-ok";
-        VBox row = Ui.barRow(category, fmt(spent), String.format("%.0f%%", spent / total * 100),
-            budget > 0 ? used : spent / max, fill);
-        if (budget > 0) {
+        VBox row = Ui.barRow(category, signed(spent), share(spent, total), budget > 0 ? used : spent / max, fill);
+        if (spent < 0) {
+            row.getChildren().add(Ui.label(MORE_CAME_BACK, "bar-note"));
+        } else if (budget > 0) {
             row.getChildren().add(Ui.label(used <= 1 ? fmt(budget - spent) + " left of " + fmt(budget)
                 : fmt(spent - budget) + " over the " + fmt(budget) + " budget", "bar-note", used <= 1 ? "bar-note-ok" : "bar-note-over"));
+        } else if (usual != null && usual.change(category) != 0) {
+            double change = usual.change(category);
+            row.getChildren().add(Ui.label(usual.isRare(category) ? "Not something you spend on most months"
+                : fmt(Math.abs(change)) + (change > 0 ? " more" : " less") + " than usual", "bar-note"));
         }
-        Ui.clickable(row, () -> CategoryDetailDialog.show(state, category, ym, () -> onShowCategory.accept(category)));
+        Ui.clickable(row, () -> CategoryDetailDialog.show(state, category, period, () -> onShowCategory.accept(category)));
         MenuItem setBudget = new MenuItem(budget > 0 ? "Change budget…" : "Set a budget…");
         setBudget.setOnAction(e -> BudgetDialog.open(state, category));
         ContextMenu menu = new ContextMenu(setBudget);
@@ -418,25 +571,27 @@ public class DashboardController {
         return fmt(Math.abs(net)) + (net >= 0 ? " kept" : " overspent");
     }
 
-    /** Six months of money in vs money out, ending at the selected month. */
-    private void updateTrendChart(YearMonth end) {
+    /** Money in vs money out for each month of the period; for a single month, the six up to it. */
+    private void updateTrendChart(Period period) {
         XYChart.Series<String, Number> in = new XYChart.Series<>();
         in.setName("Money in");
         XYChart.Series<String, Number> out = new XYChart.Series<>();
         out.setName("Money out");
         DateTimeFormatter label = DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH);
-        YearMonth now = YearMonth.now();
-        Set<YearMonth> withData = new HashSet<>();
-        for (Expense e : state.getExpenseList()) {
-            if (e.getRecurringId() == null) withData.add(YearMonth.from(e.getDate()));
+        // Future months and months with no transactions would show misleading zeros.
+        List<YearMonth> months = state.monthsCounted().stream().filter(period::overlaps).toList();
+        boolean few = months.size() < 2;
+        if (few) {
+            YearMonth end = state.getSelectedYearMonth();
+            months = state.monthsCounted().stream().filter(m -> !m.isAfter(end) && m.isAfter(end.minusMonths(6))).toList();
         }
-        for (int i = 5; i >= 0; i--) {
-            YearMonth ym = end.minusMonths(i);
-            // Future months and months with no transactions would show misleading zeros.
-            if (ym.isAfter(now) || !withData.contains(ym)) continue;
+        int all = months.size();
+        months = months.subList(Math.max(0, all - MAX_CHART_MONTHS), all);
+        trendTitle.setText(few ? "Last 6 months" : all > MAX_CHART_MONTHS ? "Last " + MAX_CHART_MONTHS + " months of these" : "Month by month");
+        for (YearMonth ym : months) {
             String key = ym.format(label);
             in.getData().add(new XYChart.Data<>(key, state.actualIncome(ym)));
-            out.getData().add(new XYChart.Data<>(key, Math.max(0, state.netSpendForMonth(ym))));
+            out.getData().add(new XYChart.Data<>(key, state.netSpendForMonth(ym)));
         }
         trendChart.getData().setAll(List.of(in, out));
         for (XYChart.Series<String, Number> s : trendChart.getData()) {
@@ -536,7 +691,7 @@ public class DashboardController {
             debtSummaryContent.getChildren().add(row);
         }
         debtSummaryContent.getChildren().add(Ui.wrapped(
-            fmt(owed) + " owed · " + fmt(monthly) + " a month in repayments", "card-footer"));
+            fmt(owed) + " owed" + (monthly > 0 ? " · " + fmt(monthly) + " a month in repayments" : ""), "card-footer"));
     }
 
     private void updateExchangeRates() {

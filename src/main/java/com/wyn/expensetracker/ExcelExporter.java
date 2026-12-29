@@ -71,7 +71,7 @@ public class ExcelExporter {
                     row.createCell(0).setCellValue(d.getName());
                     row.createCell(1).setCellValue(d.getPrincipal());
                     row.createCell(2).setCellValue(d.getAnnualRate());
-                    row.createCell(3).setCellValue(d.getTermMonths());
+                    if (d.hasTerm()) row.createCell(3).setCellValue(d.getTermMonths());
                     row.createCell(4).setCellValue(d.getStartDate().toString());
                     row.createCell(5).setCellValue(d.getMonthlyPayment());
                     row.createCell(6).setCellValue(d.getTotalCost());

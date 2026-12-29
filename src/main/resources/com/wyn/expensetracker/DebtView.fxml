@@ -20,6 +20,11 @@
             <Button text="Add debt" styleClass="secondary-button" minWidth="-Infinity" onAction="#handleAddDebt"/>
         </HBox>
 
+        <VBox fx:id="suggestCard" spacing="8" styleClass="card">
+            <Label text="Are these loans?" styleClass="card-title"/>
+            <VBox fx:id="suggestBox" spacing="4"/>
+        </VBox>
+
         <GridPane fx:id="kpiGrid" hgap="16" vgap="16">
             <VBox styleClass="kpi-card" spacing="4">
                 <Label text="Still owed" styleClass="kpi-label"/>
@@ -54,7 +59,7 @@
                     <TableColumn fx:id="debtBalanceColumn" text="Still owed" minWidth="136" prefWidth="150" sortable="false" styleClass="amount-column"/>
                 </columns>
             </TableView>
-            <HBox spacing="8" alignment="CENTER_LEFT">
+            <HBox fx:id="rowButtons" spacing="8" alignment="CENTER_LEFT">
                 <Button fx:id="recordButton" text="Record payment" styleClass="secondary-button" onAction="#handleRecordPayment"/>
                 <Button fx:id="scheduleButton" text="View schedule" styleClass="secondary-button" onAction="#handleViewSchedule"/>
                 <Button fx:id="editButton" text="Edit" styleClass="secondary-button" onAction="#handleEditDebt"/>
@@ -64,12 +69,12 @@
         </VBox>
 
         <VBox fx:id="paymentsCard" spacing="8">
-            <Label text="Payments you recorded" styleClass="card-title"/>
+            <Label text="Borrowed and paid back" styleClass="card-title"/>
             <TableView fx:id="paymentTable" styleClass="table-view" prefHeight="220">
                 <columns>
                     <TableColumn fx:id="paymentDateColumn" text="Date" prefWidth="110" sortable="false"/>
                     <TableColumn fx:id="paymentDebtColumn" text="Debt" prefWidth="160" sortable="false"/>
-                    <TableColumn fx:id="paymentNoteColumn" text="Note" prefWidth="220" sortable="false"/>
+                    <TableColumn fx:id="paymentNoteColumn" text="What" prefWidth="220" sortable="false"/>
                     <TableColumn fx:id="paymentAmountColumn" text="Amount" prefWidth="120" sortable="false" styleClass="amount-column"/>
                 </columns>
             </TableView>

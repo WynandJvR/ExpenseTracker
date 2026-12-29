@@ -300,4 +300,21 @@ class StatementImportTest {
         assertTrue(r.getItems().get(1).isCredit());
         assertTrue(r.isReconciled());
     }
+
+    /** A refund the bank only calls a payment belongs with what was returned, unless the user has said otherwise. */
+    @Test
+    void anOlderRefundIsFiledUnderWhatWasBought(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        ExpenseManager manager = new ExpenseManager();
+        SharedState state = new SharedState(manager, new FileStorage(dir.toString()), javafx.collections.FXCollections.observableArrayList("Shopping"),
+            new java.util.HashMap<>(), null, null);
+        LocalDate day = LocalDate.of(2025, 11, 2);
+        Expense refund = new Expense(1499, TransactionClassifier.PAYMENTS, day, "FNB OB Pmt Red77120Refund"), sorted = new Expense(250, "Travel", day, "Refund");
+        refund.setRefund(true);
+        sorted.setRefund(true);
+        manager.addExpenses(List.of(new Expense(1499, "Shopping", day.minusDays(5), "Red Window"), new Expense(250, "Shopping", day.minusDays(5), "Shoes"), refund, sorted));
+
+        assertEquals(java.util.Map.of(refund, "Shopping"), new java.util.HashMap<>(ImportController.categoriesForUncategorized(state)), "one with a category of its own stays");
+        state.getCategorizationRules().addRule("red77120refund", TransactionClassifier.PAYMENTS);
+        assertTrue(ImportController.categoriesForUncategorized(state).isEmpty(), "the user has decided");
+    }
 }
